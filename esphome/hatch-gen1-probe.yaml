@@ -1,0 +1,24 @@
+# The probe firmware (hatch-riot-probe.yaml, with the Rest+ package riot-plus.yaml) built for a Hatch Rest+ of the
+# 1st generation (HBRESTPLUS): the first thing to put on such a unit, before hatch-gen1.yaml. It only reads, apart
+# from what ../docs/probe-firmware.md lists, and it shows whether the board answers as a 2nd generation Rest+ does
+# (the expander at 0x58 with ID 0x23, the display, the card, the second I2C bus), which hatch-gen1.yaml takes for
+# granted. See ../docs/rest-plus-gen1.md.
+#
+# Keep the unit on EXTERNAL POWER: the probe does not look after the battery or the power latch.
+#
+# The module (16 MB flash, 8 MB PSRAM, older silicon) is described in hatch-gen1.yaml. The probe uses ESPHome's
+# default 16 MB layout with two slots, so it can be updated over the air.
+packages:
+  probe: !include hatch-riot-probe.yaml
+  riot_plus: !include riot-plus.yaml
+substitutions:
+  name: hatch-gen1-probe
+  friendly_name: Hatch Gen1 Probe
+esp32:
+  flash_size: 16MB
+  framework:
+    advanced:
+      minimum_chip_revision: "0.0"
+psram:
+  mode: quad
+  speed: 40MHz

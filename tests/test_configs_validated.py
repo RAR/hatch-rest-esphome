@@ -34,10 +34,12 @@ def gift():
 
 
 @pytest.mark.parametrize("name,subs", [("hatch-release.yaml", RELEASE), ("hatch-release-bluetooth.yaml", RELEASE),
-                                       ("hatch-plus-example.yaml", {}), ("hatch-gift-example.yaml", {})])
+                                       ("hatch-plus-example.yaml", {}), ("hatch-gift-example.yaml", {}),
+                                       ("hatch-gen1.yaml", RELEASE), ("hatch-gen1-probe.yaml", {})])
 def test_every_shipped_config_is_valid(name, subs):
-    """The release image, the Bluetooth build, the example a build of one's own starts from and the config for a
-    Hatch that goes to another house: ESPHome takes each, with every package on top of it and every id found."""
+    """The release image, the Bluetooth build, the example a build of one's own starts from, the config for a
+    Hatch that goes to another house, and the two builds for a 1st generation Rest+: ESPHome takes each, with every
+    package on top of it and every id found."""
     assert resolved(name, **subs)["esphome"]["name"]
 
 
@@ -46,6 +48,36 @@ def test_a_release_image_without_a_key_is_refused():
     would install updates without checking who made them cannot be built by leaving something out."""
     with pytest.raises(AssertionError, match="public_key is empty"):
         resolved("hatch-release.yaml")
+
+
+# ---------- the 1st generation Rest+ (ESP32-WROVER) ----------
+def test_the_first_generation_build_is_the_release_image_on_a_16_mb_flash(release):
+    """The older module changes nothing of what the firmware does: the build for a 1st generation Rest+ is the
+    release image, entity for entity, on the same 16 MB flash (confirmed from the FCC photo: GD25Q128) with the
+    same default two-slot OTA layout, built for every chip revision and with the external memory at the speed the
+    older memory chip runs at without taking an SPI peripheral."""
+    gen1 = resolved("hatch-gen1.yaml", **RELEASE)
+    chip = gen1["esp32"]
+    # Same 16 MB flash and default dual-OTA layout (no partitions:) as the release image, so updates go over the air.
+    assert chip["flash_size"] == "16MB" and "partitions" not in chip
+    assert chip["flash_size"] == release["esp32"]["flash_size"]
+    assert chip["framework"]["advanced"]["minimum_chip_revision"] == "0.0"
+    assert chip["framework"]["advanced"]["enable_ota_rollback"] is True
+    assert chip["framework"]["advanced"]["sram1_as_iram"] is False
+    assert gen1["psram"]["mode"] == "quad" and gen1["psram"]["speed"] == "40MHZ"
+    assert gen1["hatch_plus_power"]["allow_nvm_programming"] is False
+    # A build folder of its own, and the same Hatch otherwise.
+    assert gen1["esphome"]["build_path"] != release["esphome"].get("build_path")
+    assert names(gen1) == names(release)
+    assert [u["platform"] for u in gen1["update"]] == ["hatch_update"]
+
+
+def test_the_first_generation_probe_is_the_rest_plus_probe_on_a_16_mb_flash():
+    probe = resolved("hatch-gen1-probe.yaml")
+    assert probe["esp32"]["flash_size"] == "16MB" and "partitions" not in probe["esp32"]
+    assert probe["psram"]["speed"] == "40MHZ" and "riot_probe" in probe
+    # The Rest+ package: the second I2C bus, looked at and never written.
+    assert [(bus["id"], bus["sda"], bus["scl"], bus["scan"]) for bus in probe["i2c"]] == [("bus_b", 13, 23, True)]
 
 
 # ---------- the page (hatch_web) ----------

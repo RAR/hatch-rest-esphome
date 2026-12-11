@@ -1,0 +1,41 @@
+# EXPERIMENTAL, NOT RUN ON A UNIT YET. The release image (hatch-release.yaml) built for a Hatch Rest+ of the 1st
+# generation (HBRESTPLUS, FCC ID 2AFYZ-HBRESTPLUS). See ../docs/rest-plus-gen1.md before flashing anything.
+#
+# What is known of that unit's module, read off the FCC internal photos (2AFYZ-HBRESTPLUS, "EUT - Chip 2 View"),
+# shield removed:
+#   - ESP32-D0WDQ6   (the processor; the 2nd generation's WROVER-E has a D0WD-V3)
+#   - GD25Q128        (GigaDevice SPI flash, 128 Mbit = 16 MB)
+#   - ESP-PSRAM64     (64 Mbit = 8 MB)
+# So the memory is the same size as the 2nd generation's ESP32-WROVER-E-N16R8 (16 MB / 8 MB). Everything else on
+# the board is ASSUMED to be as on the 2nd generation Rest+ until a unit says otherwise.
+#
+# What the older module changes, and what it does not:
+#   - Flash: 16 MB, confirmed from the photo above. This build therefore uses the same default 16 MB layout as the
+#     release image: two OTA app slots, so updates go over the air with rollback. (`esptool flash-id` on a real
+#     unit is still the last word; if it ever disagrees, change flash_size and add a matching `partitions:`.)
+#   - Chip revision: the D0WDQ6 is older silicon than the WROVER-E's D0WD-V3. The release image is already built
+#     for every revision, with the compiler's workaround for the old revisions' external-memory fault
+#     (CONFIG_SPIRAM_CACHE_WORKAROUND). minimum_chip_revision is stated here so that this build keeps both, should
+#     the release image one day be built for revision 3 only.
+#   - External memory: 8 MB, but at 1.8 V where the WROVER-E has it at 3.3 V (the voltage is set from eFuse/strap
+#     at start, not here). The speed is held at 40 MHz for this older part. (The other configs say 80 MHz, but
+#     ESP-IDF runs the memory at 40 MHz whenever the flash runs at 40 MHz, as it does in all of them. At a real
+#     80 MHz this older memory chip would take a whole SPI peripheral for its clock.)
+#
+# This image is never installed over Bluetooth and never over the 1st generation's own firmware (3.1.x), which
+# takes neither. It goes on over serial as firmware.factory.bin, bootloader and layout included, after
+# scripts/backup.sh has made a full backup. From then on updates are OTA, like the 2nd generation.
+packages:
+  hatch: !include hatch-release.yaml
+esphome:
+  comment: 'Hatch Rest+ 1st gen (HBRESTPLUS) experimental build'
+  # Its own build folder: the release build next to it is not rebuilt from nothing each time this one is.
+  build_path: build/hatch-gen1
+esp32:
+  flash_size: 16MB
+  framework:
+    advanced:
+      minimum_chip_revision: "0.0"
+psram:
+  mode: quad
+  speed: 40MHz

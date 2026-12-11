@@ -102,7 +102,7 @@ version the flasher showed.
 | Model | |
 |---|---|
 | Rest (1st gen) | No. It has Bluetooth only, no Wi-Fi |
-| Rest+ (1st gen, HBRESTPLUS) | Not supported. Its stock firmware is another family (3.1.x) and has not been looked into |
+| Rest+ (1st gen, HBRESTPLUS) | Not by the Bluetooth install: its stock firmware is another family (3.1.x). An [experimental build over serial](rest-plus-gen1.md) exists for its older module (ESP32-WROVER, 16 MB flash / 8 MB PSRAM per the FCC photo); it has not run on a unit, and the rest of its board is assumed to be the 2nd generation's |
 | Restore 2, Restore 3 | Not supported. Their stock firmware takes an update the same way, but the board is another one, with two processors: it needs a firmware of its own |
 | Rest Mini | Not supported. Its stock firmware (6.1.158) has no way in over Bluetooth |
 | Another one | The flasher's **Find** step only reads: it names the model and its stock version. [Report what it shows](https://github.com/redi2001/hatch-rest-esphome/issues/new/choose) |

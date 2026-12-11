@@ -1,9 +1,10 @@
 # Hatch Rest and Rest+ (2nd gen) on ESPHome
 
 Open firmware for the Hatch Rest+ (HBRESTPLUS2) and Rest (HBREST2), both 2nd generation. The first-generation Rest
-and Hatch's other products are different hardware and are not covered. No account, no cloud: the Hatch runs on your
-Wi-Fi with a page of its own and, if you want it, Home Assistant. One firmware serves both models, and it installs
-over Bluetooth without opening the unit.
+and Hatch's other products are different hardware and are not covered. (For the first-generation Rest+, HBRESTPLUS,
+there is an [experimental build over serial](docs/rest-plus-gen1.md), not yet run on a unit.) No account, no cloud:
+the Hatch runs on your Wi-Fi with a page of its own and, if you want it, Home Assistant. One firmware serves both
+models, and it installs over Bluetooth without opening the unit.
 
 <img src="docs/images/demo.gif" width="300" alt="The Hatch's own page: set-up, the touch ring, schedules, sounds and settings">
 

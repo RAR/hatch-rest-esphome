@@ -13,6 +13,7 @@
 | `hatch-plus-web.yaml` | [the Hatch's own page](../docs/web-page.md) |
 | `update-key.pub.pem`, `update-key-spare.pub.pem` | the public halves of the update signing keys ([Signed updates](../docs/release.md#signed-updates)) |
 | `hatch-bridge-to-release.yaml` | a package for moving a unit whose build has Wi-Fi compiled in onto the release image, keeping its network |
+| `hatch-gen1.yaml`, `hatch-gen1-probe.yaml` | experimental: the release image and the probe for a Rest+ of the 1st generation (ESP32-WROVER, 16 MB flash / 8 MB PSRAM), first install over serial then OTA. [Guide](../docs/rest-plus-gen1.md) |
 | `hatch-gift-example.yaml` | an example of a private build with a set-up password and its own key (a host test reads it) |
 | `hatch-plus-development.yaml`, `hatch-plus-power-*.yaml`, `hatch-plus-bluetooth.yaml` | development and probe configs |
 

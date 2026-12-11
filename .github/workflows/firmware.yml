@@ -44,6 +44,11 @@ jobs:
       # build, with the secrets-and-size scan a release goes through, runs on the pinned version only (time).
       - name: Validate the release config
         run: esphome -s update_unsigned true config esphome/hatch-release.yaml > /dev/null
+      # The builds for a 1st generation Rest+ (docs/rest-plus-gen1.md): validated on both versions, built below.
+      - name: Validate the 1st generation configs
+        run: |
+          esphome -s update_unsigned true config esphome/hatch-gen1.yaml > /dev/null
+          esphome config esphome/hatch-gen1-probe.yaml > /dev/null
       - name: Compile configs (validation only)
         run: |
           esphome compile esphome/hatch-rest.yaml
@@ -54,6 +59,14 @@ jobs:
         run: |
           esphome -s release_version 0.0.0-ci -s update_unsigned true compile esphome/hatch-release.yaml
           python scripts/scan_image.py esphome/.esphome/build/hatch/build/firmware.ota.bin
+      # The same image and the probe on the 1st generation's 16 MB layout (ESPHome's default, two slots, which the
+      # build itself refuses to overfill).
+      - name: Compile the 1st generation image and probe
+        if: matrix.esphome != 'latest'
+        run: |
+          esphome -s release_version 0.0.0-ci -s update_unsigned true compile esphome/hatch-gen1.yaml
+          python scripts/scan_image.py esphome/.esphome/build/hatch-gen1/build/firmware.ota.bin
+          esphome compile esphome/hatch-gen1-probe.yaml
       # Deliberately do not publish these binaries: they contain CI-only credentials.
       - name: Remove temporary credentials
         if: always()
