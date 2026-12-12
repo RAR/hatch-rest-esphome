@@ -82,12 +82,64 @@ App model: `FirmwareVersion(url, immediate, mandatory, upgradeVersion)`. `u`=url
 `v`=version. This is byte-for-byte what the 2nd-gen flasher already builds (`stock_protocol.requested_firmware`),
 and what the device image parses. **The install payload itself is not the obstacle.**
 
+This is now confirmed on the **device** side, not just the app side. In `restPlus_DFU_3_1_375.bin`,
+`RestPlusInterpretDelta` matches the parent key `rF` (its sibling `bM` is the button mask), then
+`processRequestedFirmware` reads `v`, `i` and `u` (the image logs `version = %s` and `immediate = %d`), copying the
+URL string inline into the shadow state struct. So the exact keys and nesting above are what the firmware parses,
+not an app-only convention.
+
 ### How the device installs
 
-An `OTA_task` downloads the URL over HTTPS and writes it with stock ESP-IDF `esp_ota_ops` into an app slot — not
-Nordic DFU (the app has a Nordic DFU path too, but that is for its nRF-based products). The URL the firmware builds
-for itself is `https://firmware.hatchbaby.com/prod/restPlus/restPlus_DFU_<X>_<Y>_<Z>.bin`. For a local install the
-`u` points at the flasher's own HTTP server instead, exactly as the 2nd-gen route does.
+A shadow `rF` delta feeds the `OTA_task` and the image is written with stock ESP-IDF `esp_https_ota` /
+`esp_ota_ops` into an app slot — not Nordic DFU (the app has a Nordic DFU path too, but that is for its nRF-based
+products). The path, traced through the image:
+
+1. `RestPlusInterpretDelta` / `processRequestedFirmware` write `{version, install, url}` into the state struct.
+2. `state_act_on_delta` posts a `{type, version, url, install}` request to a 5-deep queue (`OTA_queue_init`,
+   16-byte items) — the periodic update check and a local `F` text command post to the same queue with
+   **hardcoded** URLs (`restplus.hatchbaby.com/.../udownload?…` and
+   `firmware.hatchbaby.com/prod/restPlus/restPlus_DFU_<X>_<Y>_<Z>.bin`).
+3. `UpgReset` pulls the request and calls `ota_ext_flash(url)`, which appends `&mac=<device MAC>` to the URL and
+   hands it to `ext_flash_https_ota`.
+
+**The first gen will not fetch over plain HTTP, unlike the 2nd gen.** `ext_flash_https_ota` explicitly checks the
+transport type and aborts with `"Transport is not over HTTPS"` for anything that is not TLS, and it requires a
+server certificate (`"Server certificate not found in esp_http_client config"`). The certificate it validates
+against is one of **two public root CAs baked into the image**, tried in order:
+
+| Order | Root CA | Status |
+|---|---|---|
+| primary | **DigiCert Global Root CA** | valid to 2031 |
+| fallback ("S3 certificate") | **Baltimore CyberTrust Root** | **expired May 2025** |
+
+On the first connection failing it logs `"Connection failed - using S3 certificate"` and retries with the second.
+There is no `skip_cert_common_name_check`, so the **hostname is verified** against the server certificate too. So
+the `u` URL must be `https://` on a host whose certificate (a) chains to DigiCert Global Root CA — the Baltimore
+fallback is dead now — and (b) matches the URL's hostname. The 2nd gen's "point it at the flasher's own HTTP
+server on the LAN" move (`flasher/server.py`: `http://<ip>:<port>/fw/<token>.bin`, a plain `ThreadingHTTPServer`
+with no TLS) **does not work here**; a first-gen flasher needs a real HTTPS host with a DigiCert-rooted,
+name-matching certificate (a self-hosted domain, or an S3/CloudFront URL).
+
+### Why the 2nd gen dropped the HTTPS requirement
+
+The 2nd gen fetches an unsigned image over cleartext HTTP from any URL; the 1st gen refuses both. The move away
+from pinned-TLS OTA is the expected direction, for reasons the gen1 image itself illustrates:
+
+- **Pinned root CAs are a field-reliability landmine.** Baking *roots* ties the device's update path to CA
+  lifecycles it cannot update: the Baltimore fallback has already expired on-device, and server chains drift
+  (`flasher/stock_update.py` even notes Hatch's server omits its intermediate). A device whose hardcoded anchor
+  outlives the server's CA choices can lose its own OTA.
+- **Authenticity belongs on the image, not the connection.** Pinned TLS means "trust the bytes because you trust
+  the pipe." Hatch's newer code adopts signed updates (the ECDSA-P256 signed-manifest design that this repo's
+  `hatch_update` component mirrors); once the image is signed the pipe no longer has to be trusted, so plaintext
+  fetches from a LAN / self-host / offline source become safe in principle.
+- **TLS is comparatively expensive on a WROVER** (mbedTLS handshake heap, CA storage, CPU).
+
+Caveat: the 2nd-gen stock OTA installs an *unsigned* ESPHome image over HTTP (that is exactly what the flasher
+relies on), so its low-level `rF`/`WSUP` accept path does **not** enforce the manifest signature — the signed-update
+check lives in the app-level update component, not the bootloader. So the 2nd gen did not cleanly trade pinned-TLS
+for signatures at this layer; it relaxed the transport and left the stock updater accepting unsigned bytes from any
+URL. That gap is what makes the 2nd gen trivially flashable and the 1st gen not.
 
 `deviceInfo` in the shadow reports `"FLASH":{"ID":"%08X"}` and `"PSRAM":{"ID":"%08X","HI":…,"EID":…}` — so the
 flash and PSRAM chip IDs (hence the **flash size**, the open question for the ESPHome build) can in principle be
@@ -143,7 +195,11 @@ then, treat the sound and light pins in `hatch-gen1.yaml` as assumed, not verifi
 - Reuse the BLE transport and framing (`stock_protocol.py` already does both).
 - Add a `desired`-wrapped envelope and the first-gen shadow schema (the two differences from the 2nd-gen route).
 - Add Wi-Fi provisioning once the item above is settled.
-- Keep the `rF` builder as-is.
+- Keep the `rF` builder as-is (`v`/`i`/`u` are confirmed in the device image).
+- **Serve the image over HTTPS, not the 2nd gen's local HTTP server.** The `u` must be an `https://` URL on a host
+  whose certificate chains to DigiCert Global Root CA and matches the hostname (see "How the device installs"): a
+  self-hosted domain or an S3/CloudFront URL, not `flasher/server.py`'s plain `ThreadingHTTPServer`. This is the
+  main structural difference the first-gen flasher adds over the 2nd-gen route.
 
 Risk is unchanged from [rest-plus-gen1.md](rest-plus-gen1.md): the Bluetooth route keeps the stock bootloader and
 partition layout, both unknown on this unit, and there is no serial backup, so **a serial backup first is still the
