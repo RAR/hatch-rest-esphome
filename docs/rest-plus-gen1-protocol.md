@@ -1,8 +1,9 @@
 # Rest+ 1st generation (HBRESTPLUS): the Bluetooth protocol
 
 Notes from the stock firmware image and the Hatch Sleep Android app, toward a first-gen install route that works
-over Bluetooth like the 2nd generation's. **Work in progress**; one item (Wi-Fi provisioning) is still open. Nothing
-here has been run against a unit beyond the read-only reads noted.
+over Bluetooth like the 2nd generation's. **Work in progress**: the protocol is now mapped end to end (Wi-Fi
+provisioning and the audio/LED pins included), but nothing here has been run against a unit beyond the read-only
+reads noted — the on-hardware probe is still the final confirmation.
 
 ## Sources
 
@@ -145,17 +146,27 @@ URL. That gap is what makes the 2nd gen trivially flashable and the 1st gen not.
 flash and PSRAM chip IDs (hence the **flash size**, the open question for the ESPHome build) can in principle be
 read over BLE, once we can read the shadow.
 
-## Open item: Wi-Fi provisioning over BLE
+## Wi-Fi provisioning over BLE — resolved
 
-For a local install the device must first join the computer's network. The shadow has a `wifi` object, but the
-model the app exposes there is `Wifi(ssid, bssid)` and the scan list is
-`NetworkImpl(rssi, ssid, bssid, encryption, isJoinNetworkEntry)` — **no password field in either**. So the PSK is
-delivered some other way (a richer `desired.wifi` object, a dedicated write, or the text channel). That code is in
-the app's `BleDeviceConnectionManager.kt` (`waitForWifiResult`, `subscribeToUARTCharacteristic`), which the
-decompiler could not reconstruct cleanly. Resolving this is the next step; options:
+For a local install the device must first join the computer's network. The app's shadow `wifi` object models only
+`Wifi(ssid, bssid)` and the scan list `NetworkImpl(rssi, ssid, bssid, encryption, isJoinNetworkEntry)` — **no
+password field in either**. That is not a decompiler gap: **the PSK never goes through the shadow.** The firmware
+image settles it — credentials arrive as plain **text commands on characteristic `02340001`** (the same channel the
+app drives via `subscribeToUARTCharacteristic`), in the `W` command group:
 
-1. Re-decompile that one class with `--show-bad-code` / from smali, or try a different app version.
-2. Sniff a real provisioning with the Hatch app (HCI snoop log on Android), the surest answer.
+| Command | Effect (from `update_wifi` @ `400dbcf4`) |
+|---|---|
+| `WFS<ssid>` | store SSID (NVS key `WFS`, max 31 chars) |
+| `WFP<password>` | store password (NVS key `WFP`, max 63 chars), commit, then apply: `esp_wifi_set_mode(STA)` + `esp_wifi_set_config(STA, {ssid,password})` + connect |
+
+The value is just the NUL-terminated remainder of the command after the 3-char prefix — no length/field framing.
+**Order matters:** send `WFS` first, then `WFP`, because `WFP` is what triggers the apply (it reads both stored
+keys). The top-level text router (`400dcde8`) dispatches on the first letter (`T`/`G`/`S`/`W`/`z`); `W` reaches the
+`400dc774` dispatcher that handles `WFS`/`WFP` alongside `TZO`/`TZP` (timezone). The firmware logs
+`Setting WiFi configuration SSID %s...PASSWORD %s...` (password shown as `REDACTED`).
+
+So a first-gen flasher provisions Wi-Fi over the text characteristic with two writes — `WFS<ssid>`, then
+`WFP<psk>` — not through the shadow. The password crosses BLE in the clear, as on the stock app.
 
 ## Pin mapping vs the 2nd generation
 
@@ -173,28 +184,30 @@ headers (the i2c/i2s config layouts differ from 5.x).
 | SD card | SDMMC **slot 1** (CLK 14, CMD 15, D0 2) | SDMMC (same `driver/sdmmc_host.c`) | **yes (silicon-fixed)** | `sdmmc_host_*`, slot-width strings; ESP32 slot-1 pins are not remappable |
 | Bottom button | GPIO **36** (ADC1) | `36` (`0x24`) referenced in the audio/ADC code | **likely** | repeated `movi 0x24` near `adc1`/sound |
 | I2S audio — amp type & format | mono, 16-bit, digital class-D (no MCLK, no I2C codec), software amp-enable | **same**: mono, 16-bit, no MCLK, no codec, "force amp off" enable | **yes** | `renderer_init` callers store bits=`0x10`, channels=`1`; no MCLK/codec strings; `Sound_dispatch_sm_main` has amp enable/ramp |
-| I2S audio — BCLK/WS/DOUT pins | **26 / 25 / 21** | **not yet confirmed** | ? | `i2s_set_pin` @ `40172c98`, pin struct at `a1+0x38` did not read cleanly |
-| Night-light LEDs (LEDC) | red **5**, green **18**, blue **19**, white **4** | **not yet confirmed** | ? | `ledc_channel_config` @ `4017525c`; pins set behind `LED_task` helpers |
+| I2S audio — BCLK/WS/DOUT pins | **26 / 25 / 21** | **26 / 25 / 21** | **yes** | `renderer_init` @ `400f0f98` loads the `i2s_pin_config_t` from a rodata table at `0x3f42a2ac` = `{26, 25, 21, -1}` (bck, ws, dout, din) before `i2s_set_pin` @ `40172c98` |
+| Night-light LEDs (LEDC) | red **5**, green **18**, blue **19**, white **4** | **5 / 18 / 19 / 4** (+ ch4 on **23**) | **yes** | `LED_task_main` @ `400e2258` configures 5 LEDC channels from the array at `0x3ffbfc18`: ch0–3 gpio `5/18/19/4` (same GPIOs and channel order as the 2nd gen), ch4 gpio `23` (1st-gen only) |
 
 On the I2S bus specifically, the first gen is **looking for the same thing**: it configures the same mono, 16-bit
 digital audio stream with no MCLK and no I2C codec register setup — the signature of the same class-D
 digital-input amplifier (MAX98357A-style) the 2nd gen uses — and gates it with a software amp-enable (`force amp
-off`, ramp up/down) as the 2nd gen does through expander pin P1_2. Only the three remappable pin *numbers*
-(BCLK/WS/DOUT) are still unconfirmed; the amplifier and the stream format it expects are the same.
+off`, ramp up/down) as the 2nd gen does through expander pin P1_2. The three pin *numbers* now read straight out of
+the image — **BCLK 26, WS 25, DOUT 21** — the same as the 2nd gen; the amplifier and the stream format are the same.
 
-So every pin checked so far is **identical**, and the board architecture is the same part for part (same expander,
-same SDMMC slot, same display UART, parallel `hal_check_restplus_hardware` / `hal_check_riot_hardware`). The two
-that `hatch-gen1.yaml` most depends on — **I2S audio and the night-light LED channels** — are not yet pinned down;
-they are routed through the GPIO matrix, so they *could* differ, and confirming them is the remaining disassembly
-work (resolve the `i2s_set_pin` pin-config pointer; follow `LED_task` into its `ledc_channel_config` helper). Until
-then, treat the sound and light pins in `hatch-gen1.yaml` as assumed, not verified — the probe (step 3 of
-[rest-plus-gen1.md](rest-plus-gen1.md)) is what proves them on a real unit.
+So every pin checked is now **identical to the 2nd gen**, read from the image rather than assumed. The two that
+`hatch-gen1.yaml` most depends on are resolved: **I2S audio** is `26/25/21` (rodata pin table) and the **night-light
+LEDs** are `5/18/19/4` on LEDC channels 0–3 in the same order the 2nd gen uses, so the R/G/B/W mapping carries over.
+One difference to watch: the 1st gen configures a **5th LEDC channel on GPIO 23** (channel 4) that the 2nd gen does
+not; its function isn't labelled in the image (it accesses the channel array by index, so no string xref) — a
+candidate is a separate indicator or a display backlight, to identify on a unit. These are image-derived, not yet
+seen driving real pins: the probe (step 3 of [rest-plus-gen1.md](rest-plus-gen1.md)) is still what proves them on
+hardware, and GPIO 23 is the one to characterise there.
 
 ## What a first-gen install route would take
 
 - Reuse the BLE transport and framing (`stock_protocol.py` already does both).
 - Add a `desired`-wrapped envelope and the first-gen shadow schema (the two differences from the 2nd-gen route).
-- Add Wi-Fi provisioning once the item above is settled.
+- Provision Wi-Fi over the text characteristic: write `WFS<ssid>` then `WFP<psk>` (see "Wi-Fi provisioning" above),
+  not through the shadow.
 - Keep the `rF` builder as-is (`v`/`i`/`u` are confirmed in the device image).
 - **Serve the image over HTTPS, not the 2nd gen's local HTTP server.** The `u` must be an `https://` URL on a host
   whose certificate chains to DigiCert Global Root CA and matches the hostname (see "How the device installs"): a
