@@ -3,7 +3,9 @@
 Notes from the stock firmware image and the Hatch Sleep Android app, toward a first-gen install route that works
 over Bluetooth like the 2nd generation's. **Work in progress**: the protocol is now mapped end to end (Wi-Fi
 provisioning and the audio/LED pins included), but nothing here has been run against a unit beyond the read-only
-reads noted — the on-hardware probe is still the final confirmation.
+reads noted — the on-hardware probe is still the final confirmation. A community teardown has since confirmed the
+module, surfaced the board-level audio DAC and display driver, and found a second 16 MB flash chip (see
+[Hardware teardown and serial access](#hardware-teardown-and-serial-access)), but still nothing has been flashed.
 
 ## Sources
 
@@ -12,11 +14,14 @@ reads noted — the on-hardware probe is still the final confirmation.
 | `restPlus_DFU_3_1_375.bin` (Hatch's server, `prod/restPlus/`) | the device side: ESP-IDF v4.0.1 app, Feb 2023, project `esp32_tasks`, the UART command table, the shadow keys, the OTA task, the URL it builds |
 | Hatch Sleep Android app 6.48.0 (`com.hatchbaby.rest`, decompiled) | the app side: the shadow schema per product, the `rF` structure, the `{"state":{"desired":…}}` envelope |
 | A read-only BLE session with the unit | model `Rest Plus`, hardware 3.14, firmware 3.1.375; the `0234` service with all four characteristics; `GCS`/`GVV` answered `E01` |
+| A community teardown photo of the board (Rev J) | the physical parts: genuine ESP32-WROVER module, HT16K33 display driver, PT8211 audio DAC, a Li-ion charger, a second 16 MB SPI flash (Winbond W25Q128JV); the serial pad locations |
 
 ## The device
 
-Rest+ 1st gen, label HBRESTPLUS, FCC ID 2AFYZ-HBRESTPLUS. Module **ESP32-WROVER** (plain ESP32, chip_id 0,
-min_rev 0). Stock firmware 3.1.375 on **ESP-IDF v4.0.1**. The 2nd generation is on 7.1.x / ESP-IDF 5.x; the two
+Rest+ 1st gen, label HBRESTPLUS, FCC ID 2AFYZ-HBRESTPLUS. Board **ASSY 20-HB1101 Rev J** (© 2019 Hatch Baby).
+Module **ESP32-WROVER** (plain ESP32, chip_id 0, min_rev 0) — the teardown confirms it is a genuine Espressif can
+(silkscreen `ESP32-WROVER`, FCC 2AC7Z-ESP32WROVER), so its 16 MB boot flash and 8 MB PSRAM are **inside the
+module**. Stock firmware 3.1.375 on **ESP-IDF v4.0.1**. The 2nd generation is on 7.1.x / ESP-IDF 5.x; the two
 are different firmware families that happen to share the BLE service UUID.
 
 ## Bluetooth service and characteristics
@@ -97,26 +102,31 @@ products). The path, traced through the image:
 
 1. `RestPlusInterpretDelta` / `processRequestedFirmware` write `{version, install, url}` into the state struct.
 2. `state_act_on_delta` posts a `{type, version, url, install}` request to a 5-deep queue (`OTA_queue_init`,
-   16-byte items) — the periodic update check and a local `F` text command post to the same queue with
-   **hardcoded** URLs (`restplus.hatchbaby.com/.../udownload?…` and
+   16-byte items). The shadow `rF` posts **type 0**; the periodic update check and a local `F` text command post to
+   the same queue with **hardcoded** URLs (`restplus.hatchbaby.com/.../udownload?…` and
    `firmware.hatchbaby.com/prod/restPlus/restPlus_DFU_<X>_<Y>_<Z>.bin`).
-3. `UpgReset` pulls the request and calls `ota_ext_flash(url)`, which appends `&mac=<device MAC>` to the URL and
-   hands it to `ext_flash_https_ota`.
+3. `UpgReset` consumes the queue and branches on the request type — these are **two distinct OTA mechanisms**:
+   - **type 0 — firmware** → `ota_arbitrary_firmware` runs stock `esp_https_ota` into the internal app slot
+     (`esp_ota_set_boot_partition`; logs `"OTA transaction complete"`), appending `&mac=<MAC>&hw=<hw>`. **This is
+     the path a shadow `rF` takes** — the one that matters for installing a custom image.
+   - **type 1 — content** → `ota_ext_flash` → `ext_flash_https_ota` writes the board's **external W25Q128 flash**
+     (`ext_flash_begin`, `"External flash OK"`) rather than an app slot, appending `&mac=`. The "external flash" in
+     these logs is literally that chip (see [Hardware teardown](#hardware-teardown-and-serial-access)).
 
-**The first gen will not fetch over plain HTTP, unlike the 2nd gen.** `ext_flash_https_ota` explicitly checks the
-transport type and aborts with `"Transport is not over HTTPS"` for anything that is not TLS, and it requires a
-server certificate (`"Server certificate not found in esp_http_client config"`). The certificate it validates
-against is one of **two public root CAs baked into the image**, tried in order:
+**Neither path fetches over plain HTTP, unlike the 2nd gen, and both pin the same root.** The firmware path hands
+`esp_https_ota` a `cert_pem` of **DigiCert Global Root CA** with no `skip_cert_common_name_check`, so TLS is required
+(a non-`https://` URL is rejected) and the **hostname is verified**. The content path (`ext_flash_https_ota`) is the
+one with the explicit guards — it aborts with `"Transport is not over HTTPS"` for any non-TLS transport and
+`"Server certificate not found in esp_http_client config"` without a cert — and it alone carries a fallback root:
 
-| Order | Root CA | Status |
-|---|---|---|
-| primary | **DigiCert Global Root CA** | valid to 2031 |
-| fallback ("S3 certificate") | **Baltimore CyberTrust Root** | **expired May 2025** |
+| Order | Root CA | Status | Used by |
+|---|---|---|---|
+| primary | **DigiCert Global Root CA** | valid to 2031 | both paths |
+| fallback ("S3 certificate") | **Baltimore CyberTrust Root** | **expired May 2025** | content path only |
 
-On the first connection failing it logs `"Connection failed - using S3 certificate"` and retries with the second.
-There is no `skip_cert_common_name_check`, so the **hostname is verified** against the server certificate too. So
-the `u` URL must be `https://` on a host whose certificate (a) chains to DigiCert Global Root CA — the Baltimore
-fallback is dead now — and (b) matches the URL's hostname. The 2nd gen's "point it at the flasher's own HTTP
+On the content path, a first connection failure logs `"Connection failed - using S3 certificate"` and retries with
+the Baltimore root. So for a firmware install the `u` URL must be `https://` on a host whose certificate (a) chains
+to **DigiCert Global Root CA** and (b) matches the URL's hostname. The 2nd gen's "point it at the flasher's own HTTP
 server on the LAN" move (`flasher/server.py`: `http://<ip>:<port>/fw/<token>.bin`, a plain `ThreadingHTTPServer`
 with no TLS) **does not work here**; a first-gen flasher needs a real HTTPS host with a DigiCert-rooted,
 name-matching certificate (a self-hosted domain, or an S3/CloudFront URL).
@@ -180,18 +190,21 @@ headers (the i2c/i2s config layouts differ from 5.x).
 | SoC | ESP32-WROVER-E (D0WD-V3) | ESP32-WROVER (D0WDQ6) | family | image header, module can |
 | I2C expander bus | SDA **0**, SCL **22** | SDA **0**, SCL **22** | **yes** | `i2c_param_config` @ `400e0850`: config stores `sda_io=0`, `scl_io=0x16` |
 | GPIO expander | AW9110B-type @ 0x58 | same init (writes regs `0x11`,`0x12`; addr byte `0xb2`) | **likely** | the same `i2c_param_config` site, expander register writes right after |
-| Display | UART1 **TX 27** | **TX 27** | **yes** | `uart_set_pin` @ `4017b53c`: arg `tx = 0x1b` |
+| Display | UART1 **TX 27** | **TX 27** (UART path); clock display driven by **HT16K33** over I²C | see note | `uart_set_pin` @ `4017b53c`: arg `tx = 0x1b`; **teardown** shows a Holtek **HT16K33** I²C LED driver on the SDA 0 / SCL 22 bus — likely the 7-segment clock, a separate path from the UART TX 27, to reconcile on hardware |
 | SD card | SDMMC **slot 1** (CLK 14, CMD 15, D0 2) | SDMMC (same `driver/sdmmc_host.c`) | **yes (silicon-fixed)** | `sdmmc_host_*`, slot-width strings; ESP32 slot-1 pins are not remappable |
 | Bottom button | GPIO **36** (ADC1) | `36` (`0x24`) referenced in the audio/ADC code | **likely** | repeated `movi 0x24` near `adc1`/sound |
-| I2S audio — amp type & format | mono, 16-bit, digital class-D (no MCLK, no I2C codec), software amp-enable | **same**: mono, 16-bit, no MCLK, no codec, "force amp off" enable | **yes** | `renderer_init` callers store bits=`0x10`, channels=`1`; no MCLK/codec strings; `Sound_dispatch_sm_main` has amp enable/ramp |
+| I2S audio — output device & format | mono, 16-bit, digital class-D amp (MAX98357A-style), no MCLK, no I2C codec | mono, 16-bit, no MCLK, no codec — but output is a **PT8211 I²S DAC** (U10), not a class-D amp | **no** (DAC, not class-D) | image: `renderer_init` callers store bits=`0x10`, channels=`1`, no MCLK/codec strings, `Sound_dispatch_sm_main` amp enable/ramp; **teardown**: `PT8211` marked on U10 |
 | I2S audio — BCLK/WS/DOUT pins | **26 / 25 / 21** | **26 / 25 / 21** | **yes** | `renderer_init` @ `400f0f98` loads the `i2s_pin_config_t` from a rodata table at `0x3f42a2ac` = `{26, 25, 21, -1}` (bck, ws, dout, din) before `i2s_set_pin` @ `40172c98` |
 | Night-light LEDs (LEDC) | red **5**, green **18**, blue **19**, white **4** | **5 / 18 / 19 / 4** (+ ch4 on **23**) | **yes** | `LED_task_main` @ `400e2258` configures 5 LEDC channels from the array at `0x3ffbfc18`: ch0–3 gpio `5/18/19/4` (same GPIOs and channel order as the 2nd gen), ch4 gpio `23` (1st-gen only) |
 
-On the I2S bus specifically, the first gen is **looking for the same thing**: it configures the same mono, 16-bit
-digital audio stream with no MCLK and no I2C codec register setup — the signature of the same class-D
-digital-input amplifier (MAX98357A-style) the 2nd gen uses — and gates it with a software amp-enable (`force amp
-off`, ramp up/down) as the 2nd gen does through expander pin P1_2. The three pin *numbers* now read straight out of
-the image — **BCLK 26, WS 25, DOUT 21** — the same as the 2nd gen; the amplifier and the stream format are the same.
+On the I2S bus, the first gen configures the same mono, 16-bit stream with no MCLK and no I2C codec register setup,
+and gates it with a software amp-enable (`force amp off`, ramp up/down) as the 2nd gen does through expander pin
+P1_2. The three pin *numbers* read straight out of the image — **BCLK 26, WS 25, DOUT 21** — the same as the 2nd
+gen. The output *device*, though, is **not** the same: the teardown shows a **PT8211** DAC (U10), not the class-D
+digital-input amplifier (MAX98357A-style) the image analysis had inferred from the no-MCLK/no-codec signature.
+Electrically the I2S wiring and pins are identical, but PT8211 expects an **LSB-justified** I2S format (not the
+standard Philips format a MAX98357A uses), so the ESPHome `i2s_audio` output has to be set to match — the one audio
+detail where the 1st gen diverges from the 2nd.
 
 So every pin checked is now **identical to the 2nd gen**, read from the image rather than assumed. The two that
 `hatch-gen1.yaml` most depends on are resolved: **I2S audio** is `26/25/21` (rodata pin table) and the **night-light
@@ -201,6 +214,41 @@ not; its function isn't labelled in the image (it accesses the channel array by 
 candidate is a separate indicator or a display backlight, to identify on a unit. These are image-derived, not yet
 seen driving real pins: the probe (step 3 of [rest-plus-gen1.md](rest-plus-gen1.md)) is still what proves them on
 hardware, and GPIO 23 is the one to characterise there.
+
+## Hardware teardown and serial access
+
+A community teardown (board **ASSY 20-HB1101 Rev J**, © 2019 Hatch Baby) confirms the module and fills in the
+board-level parts the firmware image can't show:
+
+| Ref | Part | Role | Note |
+|---|---|---|---|
+| module | **ESP32-WROVER** | SoC + 16 MB boot flash + 8 MB PSRAM | genuine Espressif can (silkscreen, FCC 2AC7Z-ESP32WROVER); flash/PSRAM internal |
+| U10 | **PT8211** | 16-bit I²S DAC | audio output stage; wants the **LSB-justified** I²S format, not standard Philips — the ESPHome `i2s_audio` must match |
+| near display | **HT16K33** (Holtek) | I²C LED-display driver | the clock display, on SDA 0 / SCL 22; needs its own ESPHome driver |
+| U1 | **4057AN** | Li-ion linear charger | not firmware-relevant |
+| U8 (below module) | **Winbond W25Q128JV** (`25Q128JVSQ`, 1921) | **16 MB external SPI NOR flash** | the firmware's "external flash" — on a user SPI bus (`spi_bus_add_device`), written by the `ota_ext_flash` content path, **not** the ESP32 boot flash. An `esptool read_flash` of the boot flash will **not** capture it; it needs a separate dump (SOIC-8 clip + `flashrom`, or desolder) before anything is overwritten |
+
+### Serial pads (for the backup / flash route)
+
+The board exposes the WROVER castellations. With the module oriented antenna-left, component side up, the datasheet
+pinout maps as:
+
+| Module pin | Signal | Edge, position from antenna end |
+|---|---|---|
+| 1 | GND | bottom, 1st |
+| 2 | 3V3 | bottom, 2nd |
+| 3 | EN | bottom, 3rd |
+| 35 | TXD0 → adapter RX | top, 4th |
+| 34 | RXD0 → adapter TX | top, 5th |
+| 25 | IO0 → GND for download | top, 14th |
+
+(GPIO 23 — the 1st-gen-only 5th LEDC channel — is module **pin 37**, top edge, 2nd from the antenna end.) Only a
+**3V3 / GND / EN** mix-up can damage the board; TX / RX / IO0 are harmless to swap. Verify pin 1 against the
+module's pin-1 dot, confirm GND is continuous with the module can and that 3V3 reads ~3.3 V, before powering.
+Simplest safe wiring: leave the board on its own power and connect only GND, TX, RX and IO0 — do **not** feed the
+adapter's 3.3 V in; 3.3 V logic only. Then, in order: `flash_id` (confirm comms / size) →
+`read_flash 0 0x1000000 <backup>.bin` (back up first) → `get_security_info` (**confirm Secure Boot and Flash
+Encryption are off** — an unsigned ESPHome image won't boot otherwise) → flash.
 
 ## What a first-gen install route would take
 
@@ -215,6 +263,9 @@ hardware, and GPIO 23 is the one to characterise there.
   main structural difference the first-gen flasher adds over the 2nd-gen route.
 
 Risk is unchanged from [rest-plus-gen1.md](rest-plus-gen1.md): the Bluetooth route keeps the stock bootloader and
-partition layout, both unknown on this unit, and there is no serial backup, so **a serial backup first is still the
-only safety net**. The flash is 16 MB (`GD25Q128`, read off the FCC photo), so the ESPHome build uses the default
-two-slot layout; `flash-id` on a unit is the confirmation.
+partition layout, both unknown on this unit, so **a serial backup first is still the only safety net** — the pad map
+and sequence are under [Hardware teardown and serial access](#hardware-teardown-and-serial-access). The flash is
+16 MB (the WROVER's internal `GD25Q128`), so the ESPHome build uses the default two-slot layout; `flash-id` on a
+unit is the confirmation. One caveat the teardown confirms: the board carries a **second 16 MB flash** (Winbond
+W25Q128JV, the firmware's "external flash" content store), which a boot-flash dump won't include — so that chip
+needs its own dump (SOIC-8 clip + `flashrom`) before anything is overwritten, if its contents are to be preserved.
