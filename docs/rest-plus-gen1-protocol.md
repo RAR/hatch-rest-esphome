@@ -185,6 +185,40 @@ Recovered by disassembling `restPlus_DFU_3_1_375.bin` with the repo's tools (`to
 [methodology.md](methodology.md) used for the 2nd gen. ESP-IDF here is **4.0.1**, so struct offsets follow the 4.0
 headers (the i2c/i2s config layouts differ from 5.x).
 
+### Confirmed on the first real unit — supersedes the image guesses below
+
+A real HBRESTPLUS has now been opened, backed up (full 16 MB internal flash), flashed with ESPHome over UART, and
+brought up over OTA. The following is measured on hardware and **corrects several image-era guesses** in the table
+further down. Bring-up config: [`esphome/hatch-gen1-bringup.yaml`](../esphome/hatch-gen1-bringup.yaml).
+
+- **Single board, NO GPIO expander.** There is no AW9110B at 0x58 and no second I²C bus — the gen2-derived
+  `hatch-gen1.yaml` would drive the wrong hardware. The accelerometer, display and touch are all on one bus.
+- **I²C bus = SDA GPIO0, SCL GPIO2, 10 kHz** (not SDA0/SCL22). One bus, ESP-IDF port 0. Devices:
+  - `0x27` **DA213 accelerometer** (MiraMEMS), on the always-on rail.
+  - `0x70` **VINKA VK16K33** — an **HT16K33-compatible** LED-driver + key-scan IC (not a UART display): it drives
+    the 4-digit **7-segment** display *and* scans the button matrix. Init = single command bytes `0x21` (osc on),
+    `0xEF` (dim max), `0x81` (display on), then RAM pointer `0x00` + 16 data bytes. Font table is the standard
+    7-seg mapping, extracted from the stock image at rodata `0x3f40965e` (`3f 06 5b 4f 66 6d 7d 07 7f 6f` = 0–9).
+    **Full RAM map, confirmed on hardware:** the 4 digits are at RAM bytes `0 / 2 / 4 / 6` (left→right), the colon
+    at RAM byte `8`, and the **4 status LEDs on the bottom of the unit are at RAM byte `0x0A`** — bit0 = **wifi**,
+    bit1 = **battery**, bit2 = **lock**, bit3 = **mic**. Keyscan read = write pointer `0x40`, read 6 bytes.
+  - `0x44` **Azoteq IQS269A** = the top **touch ring**. NAKs a blind address probe; only answers inside its RDY
+    window (firmware logs "No RDY activity - requesting communication"), RDY/INT on **GPIO33**. Needs the Azoteq
+    force-communication handshake — not yet driven.
+- **GPIO23 = power-enable for the display + touch rail** (this is the image-era "5th LEDC channel on GPIO23" whose
+  function was unknown). Stock `hal_check_restplus_hardware` @ `0x400e1518` drives it via LEDC at 19.5 kHz, duty
+  `0xFFF` (100 %) = a steady HIGH, waits ~600 ms, then talks to 0x70. Left as an input, the VK16K33 and IQS269A are
+  **dead on the bus** (only the accelerometer answers). This was the single blocker for display + touch.
+- **Pins that matched the image guesses, now confirmed on hardware:** night-light LEDs via LEDC **R5 G18 B19 W4**
+  (RGBW light working), I²S **BCLK26 / WS25 / DOUT21** into a **PT8211** DAC → **HT8691** Class-D amp → speaker
+  (the HT8691 has a shutdown/enable pin still to find before audio works).
+- **Button map** (observed on hardware): Vol+ / Bright+ / Bright− = VK16K33 keyscan reg `0x40` bits 2 / 1 / 0;
+  Vol− = **GPIO36** direct, active-low (also the RTC/wake pin); touch ring = IQS269A; Reset = countersunk, TBD.
+- **No secure boot, no flash encryption** — an unsigned ESPHome image boots and OTAs fine.
+
+Everything from here down is the original image-only analysis (ESP-IDF 4.0.1 disassembly), kept for its evidence
+trail; where it conflicts with the list above, the hardware wins.
+
 | Subsystem | 2nd gen (riot) | 1st gen (3.1.375) | Same? | Evidence (1st gen) |
 |---|---|---|---|---|
 | SoC | ESP32-WROVER-E (D0WD-V3) | ESP32-WROVER (D0WDQ6) | family | image header, module can |
