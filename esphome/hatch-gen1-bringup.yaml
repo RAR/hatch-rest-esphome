@@ -30,15 +30,14 @@ esphome:
     # then init the VK16K33 (HT16K33-compatible) at 0x70 and light every segment as a proof-of-life.
     priority: -200
     then:
-      # Power-cycle the touch/top-assembly rail (GPIO22) so the IQS269A boots fresh, then hold it HIGH.
+      # GPIO22 = HT8691 audio amp-enable AND top-assembly power rail (active-high). Stock drives it OUTPUT+HIGH
+      # at app_main start and only drops it in shutdown/reset/OTA; it MUST stay HIGH or the speaker goes dead.
+      # (It is NOT the IQS269A rail — that chip is a v5-only variant not present on this v3 board.)
       - lambda: |-
           gpio_set_direction((gpio_num_t)22, GPIO_MODE_INPUT_OUTPUT);
-          gpio_set_level((gpio_num_t)22, 0);
-      - delay: 400ms
-      - lambda: |-
           gpio_set_level((gpio_num_t)22, 1);
           esp_rom_delay_us(2000);
-          ESP_LOGI("touchrail", "GPIO22 driven HIGH, readback=%d", gpio_get_level((gpio_num_t)22));
+          ESP_LOGI("amprail", "GPIO22 (amp/top rail) driven HIGH, readback=%d", gpio_get_level((gpio_num_t)22));
       - delay: 1200ms
       - lambda: |-
           auto *bus = id(bus0);
@@ -168,6 +167,8 @@ interval:
           id(btn_vol_up).publish_state(keys[0] & 0x04);       // reg0x40 bit2
           id(btn_bright_up).publish_state(keys[0] & 0x02);    // reg0x40 bit1
           id(btn_bright_down).publish_state(keys[0] & 0x01);  // reg0x40 bit0
+          // NOTE: the countersunk "reset" pin-hole is NOT a keyscan bit or a GPIO input — it is wired to the
+          // ESP32 hardware reset (EN) line, so pressing it just reboots the chip (verified on hardware).
   # Live numeric display: render uptime seconds as 4 digits using the STOCK 7-seg font (extracted from the
   # stock image @ rodata 0x3f40965e: 0x3f=0,06=1,5b=2,4f=3,66=4,6d=5,7d=6,07=7,7f=8,6f=9). The digit->RAM
   # position array `pos[]` is the one unverified guess (standard HT16K33 spacing); the walk-test button lets
@@ -258,9 +259,10 @@ switch:
     id: rail_en
     pin: GPIO23
     restore_mode: ALWAYS_ON   # stock holds this high; toggle it to confirm 0x44/0x70 appear/disappear
-  # NOTE: GPIO22 (touch/top-assembly rail) is power-cycled + held high in on_boot (not a switch), so the boot
-  # lambda owns the pin without contention. Stock's "GPIO_write" task drives GPIO22 OUTPUT+HIGH at app_main
-  # start and cuts it LOW with GPIO23 in shutdown/reset/dereg.
+  # NOTE: GPIO22 (HT8691 amp-enable + top-assembly rail, active-high) is driven HIGH and held in on_boot (not a
+  # switch), so the boot lambda owns the pin without contention. Stock's "GPIO_write" task drives GPIO22
+  # OUTPUT+HIGH at app_main start and cuts it LOW with GPIO23 only in shutdown/reset/dereg. Keep it HIGH: the
+  # speaker (I2S -> PT8211 -> HT8691) is silent when GPIO22 is low.
   # Status LEDs on the bottom of the unit (VK16K33 RAM byte 0x0A). wifi (bit0) is auto-driven from Wi-Fi state;
   # these three are manual for now (no battery/lock/mic state source yet).
   - platform: template
