@@ -33,7 +33,7 @@ void HatchAccelerometer::update() {
     acceleration_=decode_da213(raw);
     valid_=true;
     // Axes are published as the part reports them; only "which way is up" differs between the parts.
-    const int up=part_->up_sign;
+    const int up=up_sign_();
     for (unsigned i=0;i<3;i++) if (axes_[i]) axes_[i]->publish_state(acceleration_.g(i));
     if (tilt_) tilt_->publish_state(acceleration_.tilt_degrees(up));
     if (upright_) upright_->publish_state(acceleration_.upright(up));
@@ -99,7 +99,12 @@ void HatchAccelerometer::invalidate_() {
   if (not_upright_) not_upright_->invalidate_state();
 }
 void HatchAccelerometer::dump_config() {
-  ESP_LOGCONFIG(TAG, "Hatch accelerometer (DA213 or MSA311) via shared expander bus; initialization=%s; part: %s",
+#ifdef USE_HATCH_ACCELEROMETER_I2C
+  static constexpr const char *BUS = "the ESP32's I2C bus";
+#else
+  static constexpr const char *BUS = "shared expander bus";
+#endif
+  ESP_LOGCONFIG(TAG, "Hatch accelerometer (DA213 or MSA311) via %s; initialization=%s; part: %s", BUS,
                 allow_initialization_ ? "enabled" : "disabled (read-only discovery)",
                 initialized_ ? part_->name : "none configured");
 }

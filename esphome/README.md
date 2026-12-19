@@ -13,7 +13,8 @@
 | `hatch-plus-web.yaml` | [the Hatch's own page](../docs/web-page.md) |
 | `update-key.pub.pem`, `update-key-spare.pub.pem` | the public halves of the update signing keys ([Signed updates](../docs/release.md#signed-updates)) |
 | `hatch-bridge-to-release.yaml` | a package for moving a unit whose build has Wi-Fi compiled in onto the release image, keeping its network |
-| `hatch-gen1.yaml`, `hatch-gen1-probe.yaml` | experimental: the release image and the probe for a Rest+ of the 1st generation (ESP32-WROVER, 16 MB flash / 8 MB PSRAM), first install over serial then OTA. [Guide](../docs/rest-plus-gen1.md) |
+| `hatch-gen1.yaml` | a Rest+ of the 1st generation (HBRESTPLUS): the Hatch of `hatch-plus-example.yaml` on that board's own parts (VK16K33 clock, touch pad, no card: sounds made on the Hatch). First install over serial, then OTA. [Guide](../docs/rest-plus-gen1.md) |
+| `hatch-gen1-bringup.yaml`, `hatch-gen1-probe.yaml` | the 1st generation's bring-up firmware (raw parts, walk tests), and the 2nd generation's probe built for that module (which showed the board is not a 2nd generation one) |
 | `hatch-gift-example.yaml` | an example of a private build with a set-up password and its own key (a host test reads it) |
 | `hatch-plus-development.yaml`, `hatch-plus-power-*.yaml`, `hatch-plus-bluetooth.yaml` | development and probe configs |
 
@@ -32,9 +33,10 @@ or [over serial](../docs/serial-flashing.md).
 | `riot-plus.yaml` | a package for the probe firmware: adds I2C bus 1 (scan only) on RIoT+ boards |
 | `components/riot_probe/` | the probe's component |
 | `components/hatch_expander/` | GPIO expander at 0x58 as ESPHome pins (bit-banged I2C) |
-| `components/hatch_display/` | clock display over UART1 |
+| `components/hatch_display/` | clock display: over UART1, or a VK16K33 on I2C (`bus: vk16k33`, 1st generation Rest+) |
 | `components/hatch_status_led/` | Wi-Fi / lock status LEDs |
 | `components/sd_cache/` | [SD card cache](#sd-card-cache) |
+| `components/hatch_differential/` | speaker stage for the 1st generation Rest+, whose amplifier plays left minus right: mono on the left, its negative on the right |
 | `components/speaker_source/` | ESPHome 2026.9.1's speaker media player, patched for [repeat](#repeat) |
 | `secrets.yaml.example` | copy to `secrets.yaml` |
 

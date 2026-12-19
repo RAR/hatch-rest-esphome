@@ -230,7 +230,8 @@ inline bool valid_uri(const std::string &uri) {
   if (uri.size() >= URI_SIZE) return false;
   const bool library = uri.compare(0, 17, "hatch-library:///") == 0;
   for (unsigned char c : uri) if (c < 32 || c == 127 || (c == 32 && !library)) return false;
-  const char *schemes[] = {"https://", "http://", "hatch-library:///"};
+  // hatch-noise://: a sound the Hatch makes itself (components/hatch_noise), on a Hatch without a card.
+  const char *schemes[] = {"https://", "http://", "hatch-library:///", "hatch-noise://"};
   for (const char *scheme : schemes) {
     size_t n = std::strlen(scheme);
     if (uri.compare(0, n, scheme) == 0 && uri.size() > n) return true;
@@ -313,13 +314,18 @@ inline uint32_t resume_check(const ResumeRecord &r) {
   for (size_t i = offsetof(ResumeRecord, light_on); i < sizeof(ResumeRecord); i++) hash = (hash ^ bytes[i]) * 16777619u;
   return hash;
 }
-// Only sounds on the card are started again: they are sure to be there. A web address may not mean the same twice.
+// Only sounds on the Hatch itself are started again: they are sure to be there (a file on the card, or a sound it
+// makes, hatch-noise://). A web address may not mean the same twice.
+inline bool noise_uri(const char *uri) { return std::strncmp(uri, "hatch-noise://", 14) == 0 && uri[14] != 0; }
 inline bool resumable_uri(const std::string &uri) {
-  return uri.compare(0, 17, "hatch-library:///") == 0 && uri.size() > 17 && valid_uri(uri);
+  return ((uri.compare(0, 17, "hatch-library:///") == 0 && uri.size() > 17) || noise_uri(uri.c_str())) &&
+         valid_uri(uri);
 }
 // The same question about an address that is already known to be a valid one (a stored favourite's, a routine
 // step's), answered without making a string: asked on every pass of the main loop.
-inline bool card_uri(const char *uri) { return std::strncmp(uri, "hatch-library:///", 17) == 0 && uri[17] != 0; }
+inline bool card_uri(const char *uri) {
+  return (std::strncmp(uri, "hatch-library:///", 17) == 0 && uri[17] != 0) || noise_uri(uri);
+}
 inline bool valid_resume(const ResumeRecord &r) {
   if (r.magic != RESUME_MAGIC || r.check != resume_check(r)) return false;
   if (r.light_on > 1 || r.effect >= LIGHT_EFFECT_COUNT || r.playing > 1 || r.repeat > 1) return false;

@@ -35,7 +35,7 @@ def gift():
 
 @pytest.mark.parametrize("name,subs", [("hatch-release.yaml", RELEASE), ("hatch-release-bluetooth.yaml", RELEASE),
                                        ("hatch-plus-example.yaml", {}), ("hatch-gift-example.yaml", {}),
-                                       ("hatch-gen1.yaml", RELEASE), ("hatch-gen1-probe.yaml", {})])
+                                       ("hatch-gen1.yaml", {}), ("hatch-gen1-probe.yaml", {})])
 def test_every_shipped_config_is_valid(name, subs):
     """The release image, the Bluetooth build, the example a build of one's own starts from, the config for a
     Hatch that goes to another house, and the two builds for a 1st generation Rest+: ESPHome takes each, with every
@@ -50,26 +50,83 @@ def test_a_release_image_without_a_key_is_refused():
         resolved("hatch-release.yaml")
 
 
-# ---------- the 1st generation Rest+ (ESP32-WROVER) ----------
-def test_the_first_generation_build_is_the_release_image_on_a_16_mb_flash(release):
-    """The older module changes nothing of what the firmware does: the build for a 1st generation Rest+ is the
-    release image, entity for entity, on the same 16 MB flash (confirmed from the FCC photo: GD25Q128) with the
-    same default two-slot OTA layout, built for every chip revision and with the external memory at the speed the
-    older memory chip runs at without taking an SPI peripheral."""
-    gen1 = resolved("hatch-gen1.yaml", **RELEASE)
+# ---------- the 1st generation Rest+ (HBRESTPLUS, ESP32-WROVER) ----------
+@pytest.fixture(scope="module")
+def gen1():
+    return resolved("hatch-gen1.yaml")
+
+
+def _pin(value):
+    return value if isinstance(value, int) else value["number"]
+
+
+# What the 2nd generation's example has that this board cannot: the card's actions.
+CARD_ACTIONS = {"media_seek", "library_page", "library_read", "library_fetch", "library_fetch_status",
+                "library_fetch_cancel", "recording_begin", "recording_piece", "recording_finish", "recording_cancel"}
+
+
+def test_the_first_generation_build_runs_on_its_own_16_mb_module(gen1):
+    """The older module: 16 MB flash with ESPHome's default two-slot layout (updates over the air with rollback), built
+    for every chip revision, the 1.8 V external memory at 40 MHz."""
     chip = gen1["esp32"]
-    # Same 16 MB flash and default dual-OTA layout (no partitions:) as the release image, so updates go over the air.
     assert chip["flash_size"] == "16MB" and "partitions" not in chip
-    assert chip["flash_size"] == release["esp32"]["flash_size"]
     assert chip["framework"]["advanced"]["minimum_chip_revision"] == "0.0"
     assert chip["framework"]["advanced"]["enable_ota_rollback"] is True
-    assert chip["framework"]["advanced"]["sram1_as_iram"] is False
     assert gen1["psram"]["mode"] == "quad" and gen1["psram"]["speed"] == "40MHZ"
-    assert gen1["hatch_plus_power"]["allow_nvm_programming"] is False
-    # A build folder of its own, and the same Hatch otherwise.
-    assert gen1["esphome"]["build_path"] != release["esphome"].get("build_path")
-    assert names(gen1) == names(release)
-    assert [u["platform"] for u in gen1["update"]] == ["hatch_update"]
+    assert gen1["esphome"]["build_path"] == "build/hatch-gen1"
+
+
+def test_the_first_generation_build_drives_the_parts_measured_on_a_unit(gen1):
+    """No part of the 2nd generation's that this board does not have (expander, power chip, card, display UART), and the
+    1st generation's own where they were measured (docs/rest-plus-gen1-protocol.md)."""
+    for absent in ("hatch_expander", "hatch_plus_power", "uart", "hatch_web", "update", "hatch_status_led"):
+        assert absent not in gen1, absent
+    assert all(source["platform"] != "sd_cache" for source in gen1["media_source"])
+    # One I2C bus, the original's port 0 on GPIO0/GPIO2, with the clock and the motion sensor on it.
+    [bus] = gen1["i2c"]
+    assert (_pin(bus["sda"]), _pin(bus["scl"])) == (0, 2)
+    assert gen1["hatch_display"]["bus"] == "vk16k33" and gen1["hatch_display"]["address"] == 0x70
+    assert gen1["hatch_display"]["i2c_id"] == bus["id"] == gen1["hatch_accelerometer"]["i2c_id"]
+    # The top assembly's rail and the amplifier's enable, held high from the start.
+    held = {_pin(s["pin"]): s["restore_mode"] for s in gen1["switch"] if s["platform"] == "gpio"}
+    assert held == {23: "ALWAYS_ON", 22: "ALWAYS_ON"}
+    # The touch ring is the ESP32's touch pad 7; Volume - is GPIO36, low when pressed; the other three are key bits.
+    touch = entity(gen1, "binary_sensor", id="touch")
+    # (pin: GPIO27 in the config; ESPHome gives it as the pad's number.)
+    assert touch["platform"] == "esp32_touch" and touch["pin"] == 7 and touch["threshold"] == 1200
+    down = entity(gen1, "binary_sensor", id="btn_volume_down")
+    assert _pin(down["pin"]) == 36 and down["pin"]["inverted"] is True
+    for name, bit in (("btn_volume_up", 2), ("btn_brightness_up", 1), ("btn_brightness_down", 0)):
+        assert f"id(clock_display).key({bit})" in lambdas(entity(gen1, "binary_sensor", id=name)["lambda"])
+    # The speaker: the same I2S pins, the PT8211's LSB-justified format, both channels; the amplifier plays their
+    # difference, so the player's speaker is the one that sends the sound and its negative.
+    i2s, differential = gen1["speaker"]
+    assert _pin(i2s["i2s_dout_pin"]) == 21 and i2s["i2s_comm_fmt"] == "i2s_lsb" and i2s["channel"] == "stereo"
+    assert differential["platform"] == "hatch_differential" and differential["output_speaker"] == i2s["id"]
+    [player] = gen1["media_player"]
+    assert player["media_pipeline"]["speaker"] == differential["id"]
+    [i2s] = gen1["i2s_audio"]
+    assert (_pin(i2s["i2s_lrclk_pin"]), _pin(i2s["i2s_bclk_pin"])) == (25, 26)
+
+
+def test_the_first_generation_build_is_the_same_hatch_as_the_example(gen1, example):
+    """The same controller and the same Home Assistant actions as the 2nd generation's example (less the card's), so the
+    blueprints and apps work with it; the buttons are the five this Hatch has."""
+    assert {a["action"] for a in gen1["api"]["actions"]} == {a["action"] for a in example["api"]["actions"]} - CARD_ACTIONS
+    assert [b["name"] for b in gen1["hatch_plus"]["buttons"]] == [
+        "touch", "volume_up", "volume_down", "brightness_up", "brightness_down"]
+    assert gen1["hatch_plus"]["presets"] == example["hatch_plus"]["presets"]
+    assert gen1["hatch_plus"]["stock_interaction"] is True
+    # Sounds without a card: the Hatch makes its own, and streams; a sound it makes comes back after a restart.
+    assert [s["platform"] for s in gen1["media_source"]] == ["hatch_noise", "audio_http", "sendspin"]
+    sound = entity(gen1, "select", id="stock_sound")
+    assert sound["options"] == ["None", "White Noise", "Pink Noise", "Brown Noise", "Ocean"]
+    assert "hatch-noise://" in lambdas(sound["set_action"])
+    assert "noise_source" in lambdas(gen1["hatch_plus"]["resume_uri"])
+    # What this Hatch adds: its lights underneath, and the health of the bus to its clock.
+    internal = {gen1["esphome"]["name"]} | {e["name"] for e in gen1["switch"] if e.get("internal")}
+    added = names(gen1) - names(example) - internal
+    assert added == {"Status Lights", "Display Bus Errors", "Button Read Disagreements"}, added
 
 
 def test_the_first_generation_probe_is_the_rest_plus_probe_on_a_16_mb_flash():

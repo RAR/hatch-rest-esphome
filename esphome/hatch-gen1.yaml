@@ -1,41 +1,1096 @@
-# EXPERIMENTAL, NOT RUN ON A UNIT YET. The release image (hatch-release.yaml) built for a Hatch Rest+ of the 1st
-# generation (HBRESTPLUS, FCC ID 2AFYZ-HBRESTPLUS). See ../docs/rest-plus-gen1.md before flashing anything.
+# Hatch Rest+ 1st generation (HBRESTPLUS, FCC ID 2AFYZ-HBRESTPLUS): this project's firmware on the 1st generation's
+# own hardware. See ../docs/rest-plus-gen1.md.
 #
-# What is known of that unit's module, read off the FCC internal photos (2AFYZ-HBRESTPLUS, "EUT - Chip 2 View"),
-# shield removed:
-#   - ESP32-D0WDQ6   (the processor; the 2nd generation's WROVER-E has a D0WD-V3)
-#   - GD25Q128        (GigaDevice SPI flash, 128 Mbit = 16 MB)
-#   - ESP-PSRAM64     (64 Mbit = 8 MB)
-# So the memory is the same size as the 2nd generation's ESP32-WROVER-E-N16R8 (16 MB / 8 MB). Everything else on
-# the board is ASSUMED to be as on the 2nd generation Rest+ until a unit says otherwise.
+# The 1st generation turned out not to be a 2nd generation board in an older module (no expander, no power chip, no
+# card, a different clock), so this is not the release image: it is hatch-plus-example.yaml's Hatch (favourites, the
+# touch ring's gestures, schedules and routines, the night light and its effects, the speaker, the clock, the Child
+# Lock) on the parts this board has, measured on a unit (docs/rest-plus-gen1-protocol.md):
 #
-# What the older module changes, and what it does not:
-#   - Flash: 16 MB, confirmed from the photo above. This build therefore uses the same default 16 MB layout as the
-#     release image: two OTA app slots, so updates go over the air with rollback. (`esptool flash-id` on a real
-#     unit is still the last word; if it ever disagrees, change flash_size and add a matching `partitions:`.)
-#   - Chip revision: the D0WDQ6 is older silicon than the WROVER-E's D0WD-V3. The release image is already built
-#     for every revision, with the compiler's workaround for the old revisions' external-memory fault
-#     (CONFIG_SPIRAM_CACHE_WORKAROUND). minimum_chip_revision is stated here so that this build keeps both, should
-#     the release image one day be built for revision 3 only.
-#   - External memory: 8 MB, but at 1.8 V where the WROVER-E has it at 3.3 V (the voltage is set from eFuse/strap
-#     at start, not here). The speed is held at 40 MHz for this older part. (The other configs say 80 MHz, but
-#     ESP-IDF runs the memory at 40 MHz whenever the flash runs at 40 MHz, as it does in all of them. At a real
-#     80 MHz this older memory chip would take a whole SPI peripheral for its clock.)
+#   Part                               2nd generation                 1st generation (here)
+#   Clock                              display MCU on UART1 (GPIO27)  VK16K33 at I2C 0x70 (hatch_display, bus: vk16k33)
+#   Volume +, Brightness +/-           expander at 0x58               the VK16K33's key scan (register 0x40)
+#   Volume -                           expander                       GPIO36, low when pressed
+#   Touch ring                         GPIO33 from a touch chip       the ESP32's own touch pad 7 (GPIO27)
+#   Lights underneath                  power chip (RGB)               four single LEDs on the VK16K33 (RAM byte 0x0A)
+#   Motion sensor (DA213 at 0x27)      behind the expander            ESP32 I2C, SDA GPIO0 / SCL GPIO2
+#   Amplifier                          enabled by the power chip      enabled by GPIO22, held high
+#   Top assembly's rail (clock, keys)  -                              GPIO23, held high
+#   Speaker (I2S 26/25/21)             the same pins                  PT8211 DAC: LSB-justified
+#   Night light (LEDC 5/18/19/4)       the same pins                  the same pins
+#   Sounds                             the card                       made on the Hatch (hatch_noise), or streamed
 #
-# This image is never installed over Bluetooth and never over the 1st generation's own firmware (3.1.x), which
-# takes neither. It goes on over serial as firmware.factory.bin, bootloader and layout included, after
-# scripts/backup.sh has made a full backup. From then on updates are OTA, like the 2nd generation.
-packages:
-  hatch: !include hatch-release.yaml
+# Not here yet: the battery and its charging (the board's power path is not mapped), the sounds of the 1st
+# generation's own flash chip, and the release image's own page and signed updates (they need the card and the power
+# chip of the 2nd generation). Keep the unit on its adapter.
+#
+# A build of one's own, like hatch-plus-example.yaml: a git-ignored secrets.yaml with wifi_ssid, wifi_password,
+# fallback_ap_password and api_encryption_key (Home Assistant's key and the update key). First install over serial
+# (docs/rest-plus-gen1.md), then over the air.
+substitutions:
+  name: hatch-gen1
+  friendly_name: Hatch Rest+
+  # The touch ring's count drops when touched (measured: about 1790 at rest, 185-600 with a finger on it).
+  touch_threshold: "1200"
+  # The original runs this bus at 10 kHz. Both parts on it (VK16K33, DA213) are rated for 400 kHz.
+  i2c_frequency: 100kHz
 esphome:
-  comment: 'Hatch Rest+ 1st gen (HBRESTPLUS) experimental build'
-  # Its own build folder: the release build next to it is not rebuilt from nothing each time this one is.
+  name: ${name}
+  friendly_name: ${friendly_name}
+  comment: 'Hatch Rest+ 1st gen (HBRESTPLUS)'
+  # A build folder of its own: the 2nd generation's builds next to it are not rebuilt from nothing each time.
   build_path: build/hatch-gen1
+  on_boot:
+  # Starts are counted on the unit itself and written at once (see hatch-plus-example.yaml).
+  - priority: 600
+    then:
+    - lambda: |-
+        static ESPPreferenceObject pref = global_preferences->make_preference<uint32_t>(0x48535443UL);
+        uint32_t count = 0;
+        pref.load(&count);
+        count++;
+        pref.save(&count);
+        global_preferences->sync();
+        id(start_count).publish_state(count);
+  - priority: -100
+    then:
+    - script.execute: update_display
+    - lambda: id(brightness_scale).publish_state("stock");
+    - lambda: id(hatch_controller).set_volume_limit(id(player).volume_limit());
+    - lambda: id(accelerometer).set_shake_enabled(id(shake_action).current_option().str() != "Off");
 esp32:
+  board: esp32dev
   flash_size: 16MB
   framework:
+    type: esp-idf
     advanced:
+      enable_ota_rollback: true
+      # The ESP32-D0WDQ6 is an early revision.
       minimum_chip_revision: "0.0"
+    sdkconfig_options:
+      # Internet time lists three servers (see `time:`), and the network stack keeps only one unless told otherwise.
+      CONFIG_LWIP_SNTP_MAX_SERVERS: "3"
+# ESP-PSRAM64 at 1.8 V, held to 40 MHz for this older part.
 psram:
   mode: quad
   speed: 40MHz
+logger:
+  tx_buffer_size: 1024
+api:
+  encryption:
+    key: !secret api_encryption_key
+  reboot_timeout: 0s
+  # The same actions as hatch-plus-example.yaml, for the same Home Assistant blueprints and apps, without the card's.
+  actions:
+  - action: configure_local_controls
+    variables:
+      clock_24h: bool
+      clock_mode: int
+      clock_days: int
+      clock_start: int
+      clock_end: int
+      lock_mode: int
+      lock_days: int
+      lock_start: int
+      lock_end: int
+    then:
+    - lambda: |-
+        using namespace esphome::hatch_plus;
+        auto settings = id(hatch_controller).local_settings();
+        settings.clock_24h = clock_24h;
+        if (!assign_local_rule(settings.clock, clock_mode, clock_days, clock_start, clock_end) ||
+            !assign_local_rule(settings.lock, lock_mode, lock_days, lock_start, lock_end) ||
+            !id(hatch_controller).set_local_settings(settings)) {
+          ESP_LOGW("hatch", "Could not save clock and Child Lock settings");
+        }
+  - action: send_text
+    variables:
+      message: string
+    then:
+    - lambda: id(clock_display).show_scrolling_text_once(message);
+  - action: store_preset
+    variables:
+      index: int
+      name: string
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).store_preset(index, name);
+        error_message: Preset save failed; use slot 0-9 and check device log
+  - action: apply_preset
+    variables:
+      index: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          auto by_hand = id(hatch_controller).by_hand();  // quick fades: asked for by hand
+          return id(hatch_controller).apply_preset(index);
+        error_message: Preset apply failed; use a saved slot 0-9 and check device log
+  - action: favorite_capture
+    variables:
+      index: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).capture(index);
+        error_message: Favorite operation failed; check device log
+  - action: favorite_clock
+    variables:
+      index: int
+      brightness: float
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_favorite_clock(index, brightness);
+        error_message: No favorite in that slot
+  - action: favorite_name
+    variables:
+      index: int
+      name: string
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_favorite_name(index, name);
+        error_message: No favorite in that slot, or not a name it can keep
+  - action: favorite_timer
+    variables:
+      index: int
+      minutes: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_favorite_timer(index, minutes);
+        error_message: That favorite cannot take a length (no favorite there, or one with a plan made on the Hatch's page)
+  - action: clock_hold
+    variables:
+      brightness: float
+    then:
+    - lambda: id(hatch_controller).hold_clock(brightness);
+  # uri: a web address (http, https) or a sound the Hatch makes: hatch-noise://white, pink, brown or ocean.
+  - action: favorite_configure
+    variables:
+      index: int
+      uri: string
+      repeat: bool
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).configure_favorite(index, uri, repeat);
+        error_message: Favorite operation failed; check device log
+  - action: favorite_play
+    variables:
+      index: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          auto by_hand = id(hatch_controller).by_hand();  // quick fades: asked for by hand
+          return id(hatch_controller).play(index);
+        error_message: Favorite operation failed; check device log
+  - action: favorite_erase
+    variables:
+      index: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).erase(index);
+        error_message: Favorite operation failed; check device log
+  - action: routine_next_step
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).next_routine_step();
+        error_message: No local routine is running
+  - action: routine_snooze
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).snooze_schedule();
+        error_message: No wake-up alarm is available to snooze
+  - action: set_wake_alarms
+    variables:
+      enabled: bool
+    then:
+    - api.respond:
+        success: !lambda |-
+          auto settings = id(hatch_controller).local_settings();
+          settings.alarms_enabled = enabled;
+          return id(hatch_controller).set_local_settings(settings);
+        error_message: Could not save the alarm setting
+  - action: favorite_next
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          auto by_hand = id(hatch_controller).by_hand();  // quick fades: asked for by hand
+          return id(hatch_controller).next();
+        error_message: Favorite operation failed; check device log
+  - action: favorite_previous
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          auto by_hand = id(hatch_controller).by_hand();  // quick fades: asked for by hand
+          return id(hatch_controller).previous();
+        error_message: Favorite operation failed; check device log
+  - action: schedule_set
+    variables:
+      index: int
+      days: int
+      hour: int
+      minute: int
+      slot: int
+      minutes: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule(index, days, hour, minute, slot, minutes);
+        error_message: Schedule not saved; check the values
+  - action: schedule_start_next
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).start_next_schedule();
+        error_message: No schedule is due in the next six hours, or the Hatch does not know the time
+  - action: more_time
+    variables:
+      minutes: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).more_time(minutes);
+        error_message: Nothing to give more time to (what is on has no end, or nothing has been on)
+  - action: schedule_fade
+    variables:
+      index: int
+      fade_in: int
+      fade_out: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule_fades(index, fade_in, fade_out);
+        error_message: No schedule in that entry (0-7), or minutes outside 0-60
+  - action: schedule_sunrise
+    variables:
+      index: int
+      sunrise: bool
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule_sunrise(index, sunrise);
+        error_message: No schedule in that entry (0-7)
+  - action: schedule_options
+    variables:
+      index: int
+      sound_in: int
+      once: bool
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule_options(index, sound_in, once);
+        error_message: No schedule in that entry (0-7), or sound_in outside 0-60
+  - action: schedule_alarm
+    variables:
+      index: int
+      wake_alarm: bool
+      snooze_minutes: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule_alarm(index, wake_alarm, snooze_minutes);
+        error_message: No schedule in that entry (0-7), snooze_minutes outside 0-60, or its favorite is a named preset
+  - action: schedule_skip
+    variables:
+      index: int
+      times: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule_skip(index, times);
+        error_message: No schedule in that entry (0-7), or times outside 0-60
+  - action: schedule_pause
+    variables:
+      index: int
+      paused: bool
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule_paused(index, paused);
+        error_message: No schedule in that entry (0-7)
+  - action: schedule_clear
+    variables:
+      index: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).clear_schedule(index);
+        error_message: Schedule not cleared
+  - action: night_light_capture
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).capture_night_light();
+        error_message: Turn the night light on first, the way the button should have it
+    - component.update: night_button_light
+  - action: night_light_set
+    variables:
+      red: int
+      green: int
+      blue: int
+      white: int
+      brightness: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_night_light(red / 255.0f, green / 255.0f, blue / 255.0f, white / 255.0f,
+                                                      brightness / 100.0f);
+        error_message: Not a light the night-light button can have
+    - component.update: night_button_light
+  - action: night_light_toggle
+    variables: {}
+    then:
+    - lambda: id(hatch_controller).night_light_toggle();
+  # A press or a release of one of the buttons, as if by hand: touch, volume_up, volume_down, brightness_up,
+  # brightness_down (this Hatch has no night-light button and no bottom button).
+  - action: button_event
+    variables:
+      button_name: string
+      pressed: bool
+    then:
+    - lambda: id(hatch_controller).button_event(button_name, pressed);
+  - action: ring_count_set
+    variables:
+      count: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_ring_count(count);
+        error_message: Ring size not saved
+ota:
+- platform: esphome
+  id: esphome_ota
+  encryption:
+    key: !secret api_encryption_key
+safe_mode:
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s
+  # A Hatch that cannot find its Wi-Fi opens its own after a minute, with ESPHome's set-up page (captive_portal).
+  ap:
+    password: !secret fallback_ap_password
+captive_portal:
+# Two sources for the clock, as on the 2nd generation: Home Assistant, and internet time for when Home Assistant is not
+# reachable. The clock is used only once it is known since this start (hatch_controller.clock_set()). If the machine
+# that builds this is not in the Hatch's timezone, add `timezone: <Area/City>` to both entries.
+time:
+- platform: homeassistant
+  id: ha_time
+  on_time_sync:
+  - lambda: id(hatch_controller).mark_clock_set();
+  - script.execute: update_display
+- platform: sntp
+  id: sntp_time
+  servers:
+  - pool.ntp.org
+  - time.cloudflare.com
+  - time.google.com
+  on_time_sync:
+  - lambda: if (esphome::hatch_plus::internet_time_arrived()) id(hatch_controller).mark_clock_set();
+  - script.execute: update_display
+# The one I2C bus (the original's port 0: SDA GPIO0, SCL GPIO2, pull-ups on the board, the ESP32's own left on as well,
+# as in the bring-up): the motion sensor on the main board, and the VK16K33 on the top assembly (powered by GPIO23).
+i2c:
+- id: bus0
+  sda:
+    number: GPIO0
+    ignore_strapping_warning: true
+  scl:
+    number: GPIO2
+    ignore_strapping_warning: true
+  frequency: ${i2c_frequency}
+  scan: false
+# The touch ring: the ESP32's own touch pad 7 (GPIO27), with the original's settings.
+esp32_touch:
+  setup_mode: false
+  high_voltage_reference: 2.7V
+  low_voltage_reference: 0.5V
+  voltage_attenuation: 1V
+  iir_filter: 20ms
+hatch_display:
+  id: clock_display
+  bus: vk16k33
+  i2c_id: bus0
+  address: 0x70
+  brightness: 4
+output:
+- platform: template
+  id: clock_brightness_output
+  type: float
+  write_action:
+  - lambda: |-
+      // As the original firmware: its clock setting in 21 steps (the setting times 21, cut down). 0 is off.
+      if (!(state > 0.0f)) {
+        id(clock_display).set_brightness(15);
+        return;
+      }
+      const uint32_t setting = state >= 1.0f ? 65535u : static_cast<uint32_t>(state * 65535.0f + 0.5f);
+      id(clock_display).set_brightness_step(static_cast<uint8_t>((setting * 21u) >> 16));
+# The night light's channels. The ceilings are the 2nd generation's (the 1st generation's own are not known); raise
+# them here to have more light.
+- platform: ledc
+  id: ch_r
+  channel: 0
+  pin:
+    number: GPIO5
+    ignore_strapping_warning: true
+  frequency: 19500Hz
+  max_power: 50%
+- platform: ledc
+  id: ch_g
+  channel: 1
+  pin: GPIO18
+  frequency: 19500Hz
+  max_power: 37.5%
+- platform: ledc
+  id: ch_b
+  channel: 2
+  pin: GPIO19
+  frequency: 19500Hz
+  max_power: 25%
+- platform: ledc
+  id: ch_w
+  channel: 3
+  pin: GPIO4
+  frequency: 19500Hz
+  max_power: 25%
+light:
+- platform: monochromatic
+  id: clock_light
+  name: Clock Display
+  icon: mdi:clock-digital
+  output: clock_brightness_output
+  gamma_correct: 1.0
+  default_transition_length: 0s
+  restore_mode: RESTORE_DEFAULT_ON
+  initial_state:
+    brightness: 0.25
+- platform: hatch_night_light
+  id: night_light
+  output_id: night_light_output
+  icon: mdi:lightbulb-night
+  name: Night Light
+  red: ch_r
+  green: ch_g
+  blue: ch_b
+  white: ch_w
+  rainbow_switch:
+    id: rainbow_switch
+    name: Rainbow
+  effect_select:
+    id: light_effect
+    name: Light Effect
+  follows_sound:
+    level: !lambda |-
+      return id(player).audio_flowing() ? id(player).get_audio_level() : -1.0f;
+    depth: !lambda |-
+      return id(pulse_strength).state / 100.0f;
+  restore_mode: RESTORE_DEFAULT_OFF
+  default_transition_length: 1s
+# The speaker: I2S into a PT8211 DAC (LSB-justified; with 16-bit slots that is ESPHome's i2s_lsb), then the HT8691
+# amplifier, enabled by GPIO22 (below).
+i2s_audio:
+- id: i2s_out
+  i2s_lrclk_pin: GPIO25
+  i2s_bclk_pin: GPIO26
+speaker:
+- platform: i2s_audio
+  id: i2s_speaker
+  i2s_audio_id: i2s_out
+  dac_type: external
+  i2s_dout_pin: GPIO21
+  i2s_comm_fmt: i2s_lsb
+  channel: stereo
+  bits_per_sample: 16bit
+  sample_rate: 48000
+# The amplifier plays the difference of the DAC's two outputs (found by ear: the same sound on both channels cancels,
+# thin and with no bass). Everything played goes through this: the mono sound on the left, its negative on the right.
+- platform: hatch_differential
+  id: spk
+  output_speaker: i2s_speaker
+sendspin:
+  id: sendspin_hub
+media_source:
+# Sounds made on the Hatch: they play without Home Assistant or the internet (the "Stock Sound" below, favourites,
+# schedules, the touch ring).
+- platform: hatch_noise
+  id: noise_source
+- platform: audio_http
+  id: http_source
+- platform: sendspin
+  id: sendspin_source
+media_player:
+- platform: speaker_source
+  id: player
+  name: Speaker
+  volume_initial: 0.3
+  media_pipeline:
+    speaker: spk
+    sources:
+    - noise_source
+    - http_source
+    - sendspin_source
+    format: NONE
+select:
+# What shaking the Hatch does (see hatch-plus-example.yaml). Nothing happens while the Child Lock is on.
+- platform: template
+  id: shake_action
+  name: Shake
+  icon: mdi:vibrate
+  entity_category: config
+  optimistic: true
+  restore_value: true
+  initial_option: "Off"
+  options:
+  - "Off"
+  - Night light
+  - Rainbow
+  - Next favorite
+  - Everything off
+  on_value:
+  - lambda: id(accelerometer).set_shake_enabled(x != "Off");
+# The sounds this Hatch has of its own. A favourite keeps the choice by its name.
+- platform: template
+  id: stock_sound
+  name: Stock Sound
+  icon: mdi:music-note
+  optimistic: true
+  restore_value: true
+  initial_option: None
+  options:
+  - None
+  - White Noise
+  - Pink Noise
+  - Brown Noise
+  - Ocean
+  set_action:
+  - lambda: |-
+      if (x == "None") {
+        id(player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).perform();
+        return;
+      }
+      std::string colour;
+      if (x == "White Noise") colour = "white";
+      if (x == "Pink Noise") colour = "pink";
+      if (x == "Brown Noise") colour = "brown";
+      if (x == "Ocean") colour = "ocean";
+      if (colour.empty()) return;
+      id(player).make_call().set_media_url("hatch-noise://" + colour).perform();
+# The four lights underneath (Wi-Fi, battery, lock, mic). As the original firmware does on the 2nd generation, they
+# show only while the Hatch is tipped over: Wi-Fi on with Home Assistant connected, blinking with Wi-Fi alone; lock
+# on with the Child Lock. (Nothing reports the battery yet, and there is no microphone in use.)
+- platform: template
+  id: status_lights
+  name: Status Lights
+  icon: mdi:led-on
+  entity_category: config
+  optimistic: true
+  restore_value: true
+  initial_option: When tipped
+  options:
+  - When tipped
+  - Always
+  - "Off"
+number:
+- platform: template
+  id: volume_limit
+  name: Loudest Volume
+  icon: mdi:volume-high
+  entity_category: config
+  unit_of_measurement: "%"
+  min_value: 10
+  max_value: 100
+  step: 5
+  update_interval: 60s
+  lambda: return std::round(id(player).volume_limit() * 100.0f);
+  set_action:
+  - lambda: |-
+      id(player).set_volume_limit(x / 100.0f);
+      id(hatch_controller).set_volume_limit(id(player).volume_limit());
+  - component.update: volume_limit
+- platform: template
+  id: pulse_strength
+  name: Pulse Strength
+  icon: mdi:pulse
+  entity_category: config
+  optimistic: true
+  restore_value: true
+  initial_value: 80
+  min_value: 0
+  max_value: 100
+  step: 5
+switch:
+# The top assembly's rail (the VK16K33: clock, lights underneath, three buttons). The original holds it on.
+- platform: gpio
+  id: top_rail
+  internal: true
+  restore_mode: ALWAYS_ON
+  pin: GPIO23
+# The HT8691 amplifier's enable. The original sets it at its start and only drops it to switch off, restart or update;
+# low, the speaker is silent.
+- platform: gpio
+  id: amplifier_enable
+  internal: true
+  restore_mode: ALWAYS_ON
+  pin: GPIO22
+- platform: template
+  id: loop_sound
+  name: Loop Sound
+  icon: mdi:repeat
+  optimistic: true
+  restore_mode: RESTORE_DEFAULT_ON
+  on_turn_on:
+  - lambda: id(player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_REPEAT_ONE).perform();
+  on_turn_off:
+  - lambda: id(player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_REPEAT_OFF).perform();
+- platform: template
+  id: show_clock
+  name: Show Clock
+  icon: mdi:clock-digital
+  optimistic: true
+  restore_mode: RESTORE_DEFAULT_ON
+  on_turn_on:
+  - script.execute: update_display
+  on_turn_off:
+  - script.execute: update_display
+- platform: template
+  id: clock_follows_light
+  name: Clock Follows Light
+  icon: mdi:brightness-auto
+  optimistic: true
+  restore_mode: RESTORE_DEFAULT_ON
+  entity_category: config
+- platform: template
+  id: clock_24h
+  name: 24-Hour Clock
+  icon: mdi:hours-24
+  entity_category: config
+  lambda: return id(hatch_controller).local_settings().clock_24h != 0;
+  turn_on_action:
+  - lambda: |-
+      auto settings = id(hatch_controller).local_settings();
+      settings.clock_24h = true;
+      id(hatch_controller).set_local_settings(settings);
+  - script.execute: update_display
+  turn_off_action:
+  - lambda: |-
+      auto settings = id(hatch_controller).local_settings();
+      settings.clock_24h = false;
+      id(hatch_controller).set_local_settings(settings);
+  - script.execute: update_display
+- platform: template
+  id: toddler_lock
+  icon: mdi:lock
+  name: Toddler Lock
+  entity_category: config
+  optimistic: true
+  restore_mode: RESTORE_DEFAULT_OFF
+  on_turn_on:
+  - lambda: id(hatch_controller).set_child_lock(true);
+  on_turn_off:
+  - lambda: id(hatch_controller).set_child_lock(false);
+binary_sensor:
+- platform: status
+  id: ha_connected
+- platform: template
+  id: clock_held
+  name: Clock Held
+  icon: mdi:clock-check-outline
+  entity_category: diagnostic
+  lambda: return id(hatch_controller).clock_held();
+# Three buttons are read from the VK16K33's key scan (a key counts once two reads 40 ms apart agree).
+- platform: template
+  id: btn_volume_up
+  entity_category: diagnostic
+  icon: mdi:volume-plus
+  name: Volume Up Button
+  lambda: return id(clock_display).key(2);
+  on_press:
+  - lambda: id(hatch_controller).button_event("volume_up", true);
+  on_release:
+  - lambda: id(hatch_controller).button_event("volume_up", false);
+- platform: template
+  id: btn_brightness_up
+  entity_category: diagnostic
+  icon: mdi:brightness-7
+  name: Brightness Up Button
+  lambda: return id(clock_display).key(1);
+  on_press:
+  - lambda: id(hatch_controller).button_event("brightness_up", true);
+  on_release:
+  - lambda: id(hatch_controller).button_event("brightness_up", false);
+- platform: template
+  id: btn_brightness_down
+  entity_category: diagnostic
+  icon: mdi:brightness-5
+  name: Brightness Down Button
+  lambda: return id(clock_display).key(0);
+  on_press:
+  - lambda: id(hatch_controller).button_event("brightness_down", true);
+  on_release:
+  - lambda: id(hatch_controller).button_event("brightness_down", false);
+# Volume - is wired to GPIO36 (pulled up on the board, low when pressed).
+- platform: gpio
+  id: btn_volume_down
+  entity_category: diagnostic
+  icon: mdi:volume-minus
+  name: Volume Down Button
+  pin:
+    number: GPIO36
+    inverted: true
+  filters:
+  - delayed_on: 30ms
+  on_press:
+  - lambda: id(hatch_controller).button_event("volume_down", true);
+  on_release:
+  - lambda: id(hatch_controller).button_event("volume_down", false);
+- platform: esp32_touch
+  id: touch
+  entity_category: diagnostic
+  icon: mdi:gesture-tap
+  name: Touch
+  pin: GPIO27
+  threshold: ${touch_threshold}
+  filters:
+  - delayed_on: 50ms
+  - delayed_off: 100ms
+  on_press:
+  - lambda: id(hatch_controller).button_event("touch", true);
+  on_release:
+  - lambda: id(hatch_controller).button_event("touch", false);
+text:
+- platform: template
+  id: display_text
+  name: Display Text
+  icon: mdi:form-textbox
+  mode: text
+  max_length: 128
+  optimistic: true
+  restore_value: true
+  on_value:
+  - script.execute: update_display
+script:
+- id: update_display
+  mode: queued
+  then:
+  - lambda: |-
+      id(hatch_controller).settle_clock();
+      const auto now = id(ha_time).now();
+      const bool valid = now.is_valid() && id(hatch_controller).clock_set();
+      static bool had_time = false;
+      id(hatch_controller).refresh_local_settings(valid ? now.day_of_week : 0, valid ? now.hour * 60 + now.minute : 0);
+      if (!id(show_clock).state) {
+        id(clock_display).show_scrolling_text(id(display_text).state);
+      } else if (!id(hatch_controller).clock_policy_visible()) {
+        id(clock_display).show_text("");
+      } else if (!valid) {
+        if (!had_time) id(clock_display).show_text("----");
+      } else {
+        had_time = true;
+        const bool clock_24h = id(hatch_controller).local_settings().clock_24h != 0;
+        const int hour = clock_24h ? now.hour : (now.hour + 11) % 12 + 1;
+        id(clock_display).show_time(hour, now.minute, true, clock_24h);
+      }
+debug:
+  update_interval: 60s
+sensor:
+- platform: template
+  id: current_favorite_sensor
+  name: Current Favorite
+  icon: mdi:star
+  accuracy_decimals: 0
+  update_interval: never
+- platform: template
+  id: routine_step_sensor
+  name: Routine Step
+  icon: mdi:debug-step-over
+  accuracy_decimals: 0
+  update_interval: never
+- platform: template
+  id: alarm_snooze_sensor
+  name: Alarm Snooze
+  icon: mdi:alarm-snooze
+  unit_of_measurement: min
+  accuracy_decimals: 0
+  update_interval: never
+- platform: template
+  id: alarm_snoozed_sensor
+  name: Alarm Snoozed For
+  icon: mdi:alarm-snooze
+  unit_of_measurement: min
+  accuracy_decimals: 0
+  update_interval: never
+- platform: wifi_signal
+  name: Wi-Fi Signal
+  icon: mdi:wifi
+  entity_category: diagnostic
+  update_interval: 60s
+- platform: uptime
+  name: Uptime
+  icon: mdi:timer-outline
+  entity_category: diagnostic
+- platform: debug
+  free:
+    name: Memory Free
+    entity_category: diagnostic
+  min_free:
+    name: Memory Free Lowest
+    entity_category: diagnostic
+  block:
+    name: Memory Largest Block
+    entity_category: diagnostic
+  loop_time:
+    name: Loop Time
+    entity_category: diagnostic
+- platform: template
+  id: start_count
+  name: Start Count
+  icon: mdi:counter
+  state_class: total_increasing
+  accuracy_decimals: 0
+  entity_category: diagnostic
+  update_interval: never
+# The VK16K33 (clock, lights underneath, three buttons) since the start: transactions that failed (it is set up again
+# by itself after one), and key reads that the next did not confirm. A bus that is too fast for the flex cable to the
+# top shows here first (see i2c_frequency at the top).
+- platform: template
+  name: Display Bus Errors
+  icon: mdi:counter
+  state_class: total_increasing
+  accuracy_decimals: 0
+  entity_category: diagnostic
+  update_interval: 60s
+  lambda: return id(clock_display).bus_errors();
+- platform: template
+  name: Button Read Disagreements
+  icon: mdi:counter
+  state_class: total_increasing
+  accuracy_decimals: 0
+  entity_category: diagnostic
+  update_interval: 60s
+  lambda: return id(clock_display).key_disagreements();
+text_sensor:
+- platform: debug
+  reset_reason:
+    id: restart_reason
+    name: Restart Reason
+    icon: mdi:restart-alert
+    entity_category: diagnostic
+- platform: template
+  name: Motion Sensor Part
+  icon: mdi:chip
+  entity_category: diagnostic
+  update_interval: 60s
+  lambda: return id(accelerometer).part_text();
+- platform: template
+  id: now_playing
+  name: Now Playing
+  icon: mdi:music-note
+  update_interval: never
+- platform: template
+  id: schedule_decision
+  name: Schedule Decision
+  icon: mdi:calendar-check
+  update_interval: never
+- platform: template
+  id: next_schedule
+  name: Next Schedule
+  icon: mdi:calendar-clock
+  device_class: timestamp
+  update_interval: never
+- platform: template
+  id: next_schedule_name
+  name: Next Schedule Name
+  icon: mdi:calendar-text
+  update_interval: never
+- platform: template
+  id: turns_off
+  name: Turns Off
+  icon: mdi:timer-off-outline
+  device_class: timestamp
+  update_interval: never
+- platform: template
+  id: night_button_light
+  name: Night-Light Button Light
+  icon: mdi:lightbulb-night
+  entity_category: diagnostic
+  update_interval: 60s
+  lambda: return id(hatch_controller).night_light_text();
+- platform: template
+  id: brightness_scale
+  name: Brightness Scale
+  icon: mdi:brightness-percent
+  entity_category: diagnostic
+  update_interval: never
+interval:
+- interval: 1s
+  then:
+  - lambda: |-
+      // The schedules stored on the Hatch run from here, without Home Assistant (HatchPlus::clock_tick()).
+      if (id(hatch_controller).clock_tick()) id(update_display).execute();
+      static std::string sent_uri = "?";
+      const std::string &uri = id(noise_source).current_uri();
+      if (uri != sent_uri) {
+        sent_uri = uri;
+        id(now_playing).publish_state(uri);
+      }
+- interval: 500ms
+  then:
+  - lambda: |-
+      // The lights underneath (see "Status Lights"): bit 0 Wi-Fi, bit 2 lock.
+      const std::string mode = id(status_lights).current_option().str();
+      const bool tipped = id(accelerometer).valid() && !id(accelerometer).is_upright();
+      uint8_t bits = 0;
+      if (mode == "Always" || (mode == "When tipped" && tipped)) {
+        static bool blink = false;
+        blink = !blink;
+        const bool joined = wifi::global_wifi_component != nullptr && wifi::global_wifi_component->is_connected();
+        if (id(ha_connected).state || (joined && blink)) bits |= 0x01;
+        if (id(hatch_controller).get_child_lock()) bits |= 0x04;
+      }
+      id(clock_display).set_indicators(bits);
+button:
+- platform: template
+  name: Start Next Schedule
+  icon: mdi:calendar-start
+  on_press:
+  - lambda: |-
+      if (!id(hatch_controller).start_next_schedule()) ESP_LOGW("hatch", "No schedule is due in the next six hours, or the Hatch does not know the time");
+- platform: template
+  name: Skip Next Schedule
+  icon: mdi:calendar-remove
+  on_press:
+  - lambda: |-
+      if (!id(hatch_controller).skip_next_schedule()) ESP_LOGW("hatch", "There is no next schedule to skip");
+- platform: restart
+  name: Restart
+  icon: mdi:restart
+  entity_category: config
+external_components:
+- source:
+    type: local
+    path: components
+  components:
+  - hatch_display
+  - hatch_noise
+  - hatch_differential
+  - speaker_source
+  - hatch_plus
+  - hatch_accelerometer
+  - hatch_night_light
+# The DA213 on the main board, on the same bus as the clock.
+hatch_accelerometer:
+  id: accelerometer
+  i2c_id: bus0
+  allow_initialization: true
+  acceleration_x:
+    name: Acceleration X
+    filters: &motion_filter
+    - or:
+      - throttle: 60s
+      - delta: 0.1
+  acceleration_y:
+    name: Acceleration Y
+    filters: *motion_filter
+  acceleration_z:
+    name: Acceleration Z
+    filters: *motion_filter
+  upright:
+    id: upright_sensor
+    name: Upright
+  not_upright:
+    name: Not Upright
+  tilt_angle:
+    name: Tilt Angle
+    filters:
+    - or:
+      - throttle: 60s
+      - delta: 5.0
+  update_interval: 1s
+  on_shake:
+  - lambda: |-
+      if (id(hatch_controller).get_child_lock()) return;
+      const std::string what = id(shake_action).current_option().str();
+      if (what == "Night light") {
+        id(hatch_controller).night_light_toggle();
+      } else if (what == "Rainbow") {
+        if (id(rainbow_switch).state) {
+          id(rainbow_switch).turn_off();
+          id(night_light).turn_off().perform();
+        } else {
+          id(night_light).turn_on().perform();
+          id(rainbow_switch).turn_on();
+        }
+      } else if (what == "Next favorite") {
+        id(hatch_controller).next();
+      } else if (what == "Everything off") {
+        id(hatch_controller).stop();
+      }
+hatch_plus:
+  id: hatch_controller
+  light_id: night_light
+  media_player_id: player
+  hold_time: 1000ms
+  # The buttons as on the original firmware (docs/fork-changes.md, "The original's buttons").
+  stock_interaction: true
+  tap_start_delay: 500ms
+  # After a restart that was not a power cut (an update, a crash, the Restart button) the Hatch goes back to the
+  # light and the sound it makes that were on.
+  resume_uri: !lambda 'return id(noise_source).current_uri();'
+  time_id: ha_time
+  current_favorite_sensor_id: current_favorite_sensor
+  routine_step_sensor_id: routine_step_sensor
+  alarm_snooze_sensor_id: alarm_snooze_sensor
+  alarm_snoozed_sensor_id: alarm_snoozed_sensor
+  schedule_decision_sensor_id: schedule_decision
+  next_schedule_sensor_id: next_schedule
+  next_schedule_name_sensor_id: next_schedule_name
+  turns_off_sensor_id: turns_off
+  wall_clock: !lambda |-
+    if (!id(hatch_controller).clock_set()) return 0ULL;
+    auto t = id(ha_time).now();
+    if (!t.is_valid()) t = id(sntp_time).now();
+    return t.is_valid() ? static_cast<uint64_t>(t.timestamp) * 1000ULL : 0ULL;
+  presets:
+    stock_sound_id: stock_sound
+    loop_switch_id: loop_sound
+    clock_switch_id: show_clock
+    clock_light_id: clock_light
+    clock_follow_switch_id: clock_follows_light
+    night_light_id: night_light_output
+    text_id: display_text
+    display_id: clock_display
+  # The 1st generation's five: the touch ring, volume up and down, brightness up and down.
+  buttons:
+  - name: touch
+    tap: next
+    hold: stop
+  - name: volume_up
+    tap: volume_up
+  - name: volume_down
+    tap: volume_down
+  - name: brightness_up
+    tap: brightness_up
+  - name: brightness_down
+    tap: brightness_down
+  on_button:
+  - homeassistant.event:
+      event: esphome.hatch_button
+      data:
+        device: ${name}
+        button: !lambda |-
+          return button;
+        gesture: !lambda |-
+          return gesture;

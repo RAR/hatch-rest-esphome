@@ -1,6 +1,13 @@
 #pragma once
 #include "esphome/core/component.h"
+#if __has_include("esphome/core/defines.h")
+#include "esphome/core/defines.h"
+#endif
+#ifdef USE_HATCH_ACCELEROMETER_I2C
+#include "esphome/components/i2c/i2c_bus.h"
+#else
 #include "esphome/components/hatch_expander/hatch_expander.h"
+#endif
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "da213.h"
@@ -9,9 +16,43 @@
 #include <string>
 #include <vector>
 namespace esphome::hatch_accelerometer {
+#ifdef USE_HATCH_ACCELEROMETER_I2C
+// The 1st generation Rest+: the part sits on the ESP32's own I2C bus (GPIO0/GPIO2, with the clock's VK16K33), not
+// behind the 2nd generation's expander. The same four calls, on that bus.
+class I2CRegisters {
+ public:
+  void set_bus(i2c::I2CBus *bus) { bus_=bus; }
+  bool read_device_registers(uint8_t address, uint8_t reg, uint8_t *data, size_t len) {
+    return bus_ && bus_->write_readv(address, &reg, 1, data, len) == i2c::ERROR_OK;
+  }
+  bool write_device_register(uint8_t address, uint8_t reg, uint8_t value) {
+    return write_device_registers(address, reg, &value, 1);
+  }
+  bool write_device_registers(uint8_t address, uint8_t reg, const uint8_t *data, size_t len) {
+    uint8_t buffer[8];
+    if (!bus_ || len + 1 > sizeof(buffer)) return false;
+    buffer[0]=reg;
+    for (size_t i=0;i<len;i++) buffer[i+1]=data[i];
+    return bus_->write_readv(address, buffer, len + 1, nullptr, 0) == i2c::ERROR_OK;
+  }
+  bool probe_device(uint8_t address) { return bus_ && bus_->write_readv(address, nullptr, 0, nullptr, 0) == i2c::ERROR_OK; }
+ private:
+  i2c::I2CBus *bus_{nullptr};
+};
+using Registers = I2CRegisters;
+#else
+using Registers = hatch_expander::HatchExpander;
+#endif
 class HatchAccelerometer : public PollingComponent {
  public:
+#ifdef USE_HATCH_ACCELEROMETER_I2C
+  void set_i2c_bus(i2c::I2CBus *bus) { i2c_.set_bus(bus); expander_=&i2c_; }
+#else
   void set_expander(hatch_expander::HatchExpander *v) { expander_=v; }
+#endif
+  /// Which way the part sees "up" where the board is mounted differently from the 2nd generation's (+1 or -1; 0
+  /// keeps the part's own, see PARTS in da213.h).
+  void set_up_sign(int sign) { up_sign_override_=sign; }
   void set_allow_initialization(bool v) { allow_initialization_=v; }
   void set_acceleration_x(sensor::Sensor *v) { axes_[0]=v; }
   void set_acceleration_y(sensor::Sensor *v) { axes_[1]=v; }
@@ -28,7 +69,7 @@ class HatchAccelerometer : public PollingComponent {
     snprintf(text, sizeof(text), "%s at 0x%02X", part_->name, part_->address);
     return text;
   }
-  bool is_upright() const { return acceleration_.upright(part_ ? part_->up_sign : -1); }
+  bool is_upright() const { return acceleration_.upright(up_sign_()); }
   void update() override;
   void loop() override;
   void dump_config() override;
@@ -40,7 +81,12 @@ class HatchAccelerometer : public PollingComponent {
   void on_shutdown() override { stopped_=true; invalidate_(); }
  protected:
   void invalidate_();
-  hatch_expander::HatchExpander *expander_{nullptr};
+  int up_sign_() const { return up_sign_override_ != 0 ? up_sign_override_ : part_ ? part_->up_sign : -1; }
+#ifdef USE_HATCH_ACCELEROMETER_I2C
+  I2CRegisters i2c_;
+#endif
+  Registers *expander_{nullptr};
+  int up_sign_override_{0};
   sensor::Sensor *axes_[3]{}, *tilt_{nullptr};
   binary_sensor::BinarySensor *upright_{nullptr}, *not_upright_{nullptr};
   Acceleration acceleration_{};
