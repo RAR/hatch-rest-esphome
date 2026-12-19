@@ -124,6 +124,18 @@ i2c:
     scan: true
     frequency: 10kHz
 
+# --- Alternate touch path: the ESP32's own capacitive touch pad -------------------------------
+# Stock `Touch_input` (400df63c) is the touch task for hw version 3/4 and uses touch_pad_config(7),
+# which is TOUCH_PAD_NUM7 = GPIO27 (not the IQS269A!). `ts_init` / the IQS269A path is only called
+# when the builder-info byte is 5. See docs/rest-plus-gen1-protocol.md.
+# Diagnostic: setup_mode prints the live touch count for channel 7 in the log.
+esp32_touch:
+  setup_mode: false   # verified on hardware (idle ~1790, touch ~185-600); flip true to re-tune the threshold
+  high_voltage_reference: 2.7V
+  low_voltage_reference: 0.5V
+  voltage_attenuation: 1V
+  iir_filter: 20ms
+
 # Network-visible re-probe of the three addresses we care about. The boot `scan:` only prints on serial
 # (it runs before Wi-Fi); this interval runs after boot, so it shows up in `esphome logs` over the API.
 # Watch 0x44 (IQS269A) and 0x70 (HT16K33) flip to ACK once the touch/display flex is reconnected.
@@ -138,33 +150,10 @@ interval:
             ESP_LOGI("i2cprobe", "0x%02X %-13s %s", addrs[k], names[k],
                      err == i2c::ERROR_OK ? "ACK  <-- present" : "no ack");
           }
-  # IQS269A touch-ring bring-up. The device NAKs a blind probe (RDY-gated). Stock iqs269_begin polls RDY
-  # (GPIO33 low) and, if quiet, pulls RDY low to "request communication". We do the same, then read the
-  # version block at reg 0x00 to prove comms: expect product=0x4F, software=0x03 (from iqs269_checkProductNum
-  # / checkSoftwareNum). Also dumps regs 0x00..0x0F so touch registers can be spotted when the ring is touched.
-  - interval: 1s
-    then:
-      - lambda: |-
-          auto *bus = id(bus0);
-          // One-time: free GPIO33 from its RTC/XTAL32K function so it reads as a plain digital input.
-          static bool pin_ready = false;
-          if (!pin_ready) {
-            iqs269::init_rdy_pin(33);   // 32k-osc off, rtc_gpio_deinit, input + pull-up
-            pin_ready = true;
-          }
-          // FULL BUS SCAN: list every address that ACKs, (A) plain, and (B) with a forced comms window
-          // (GPIO33 pulsed low first) to catch an RDY-gated device. Addresses 0x08..0x77.
-          char plain[128]; int pn = 0; plain[0] = 0;
-          for (uint8_t a = 0x08; a <= 0x77; a++) {
-            if (bus->write(a, nullptr, 0) == i2c::ERROR_OK) pn += snprintf(plain+pn, sizeof(plain)-pn, "%02X ", a);
-          }
-          iqs269::force_comms(33);
-          char forced[128]; int fn = 0; forced[0] = 0;
-          for (uint8_t a = 0x08; a <= 0x77; a++) {
-            if (bus->write(a, nullptr, 0) == i2c::ERROR_OK) fn += snprintf(forced+fn, sizeof(forced)-fn, "%02X ", a);
-          }
-          ESP_LOGI("iqs269", "SCAN plain=[ %s] forced=[ %s] (GPIO22=%d GPIO23=%d)",
-                   plain, forced, gpio_get_level((gpio_num_t)22), gpio_get_level((gpio_num_t)23));
+  # NOTE: the touch ring on THIS board (HW v3) is the ESP32 capacitive pad on GPIO27 (see esp32_touch above),
+  # confirmed on hardware. The Azoteq IQS269A @0x44 is a SEPARATE, hardware-version-5 board variant and is not
+  # populated/used here — a full I2C scan (plain + RDY-forced) only ever showed 0x27 (accel) and 0x70 (display).
+  # The IQS269A driver scaffolding is kept in esphome/iqs_force.h + docs/touch-ring-handoff.md for v5 boards.
   # VK16K33 keyscan poll -> drives the three keyscan button entities below. Confirmed mapping (reg 0x40):
   #   bit2 (0x04) = Vol+,  bit1 (0x02) = Bright+,  bit0 (0x01) = Bright-.  (Vol- is GPIO36; ring is the IQS269A.)
   - interval: 50ms
@@ -245,9 +234,14 @@ binary_sensor:
   # NOTE: GPIO33 is the IQS269A RDY/INT line, managed directly by the touch driver (interval below),
   # which flips it between output (to force a comms window) and input (to read RDY) — so it is NOT a
   # gpio binary_sensor here (that would fight the direction flips).
-  - platform: template
-    name: "Touch ring (any contact)"
-    id: touch_any
+  # Touch ring = ESP32 built-in capacitive touch, channel 7 = GPIO27 (stock Touch_input path for HW v3/4;
+  # the IQS269A @0x44 is a DIFFERENT, version-5-only board variant and is not populated/used here).
+  # Measured on hardware: idle ~1790 counts, finger on the ring drops it to ~215-600. ON when below threshold.
+  - platform: esp32_touch
+    name: "Touch ring (top, GPIO27)"
+    id: touch_ring
+    pin: GPIO27
+    threshold: 1200
   - platform: gpio
     name: "GPIO34 sense (unidentified)"
     pin:

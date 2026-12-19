@@ -4,6 +4,12 @@
 (display, status LEDs, buttons, LEDs, Wi-Fi/OTA) already works and is verified. Touch is the one blocked
 subsystem. Audio is separately parked (see end).
 
+> **FOLLOW-UP (2026-12-19) — read [touch-ring-findings.md](touch-ring-findings.md) first.**
+> The top hypothesis is answered: the touch helpers use I²C **port 0** (same GPIO0/2 bus), and there is no
+> second bus. The IQS269A `ts_init` path is only reached when the board info byte is 5; for this board
+> (version 3) the firmware instead runs `Touch_input`, which uses the **ESP32 capacitive touch pad channel
+> 7 = GPIO27**. A GPIO27 `esp32_touch` diagnostic is already in the working-tree YAML (unflashed).
+
 ## The one-line problem
 The Azoteq **IQS269A** touch controller is **completely silent**: it never ACKs I²C and its RDY line never
 moves. A full I²C bus scan on GPIO0/SDA + GPIO2/SCL shows **only `0x27` (DA213 accel) and `0x70` (VK16K33
