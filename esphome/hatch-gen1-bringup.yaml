@@ -295,11 +295,42 @@ light:
     white: led_w
     restore_mode: ALWAYS_OFF
 
+# Audio: I2S -> PT8211 DAC (U10) -> HT8691 Class-D amp -> speaker.
+# PT8211 is LSB-justified 16-bit, hence i2s_comm_fmt: lsb. BCLK=26, WS/LRCLK=25, DOUT=21.
+# NOTE: the HT8691 amp-enable on this HW v3 board is TBD (hal_set_amp's I2C 0x5A control is v5-only); if the
+# tone is silent, the amp likely needs an enable GPIO driven high (being located in the disasm).
+i2s_audio:
+  - id: i2s_bus
+    i2s_lrclk_pin: GPIO25
+    i2s_bclk_pin: GPIO26
+
+speaker:
+  - platform: i2s_audio
+    id: spkr
+    i2s_audio_id: i2s_bus
+    dac_type: external
+    i2s_dout_pin: GPIO21
+    sample_rate: 44100
+    bits_per_sample: 16bit
+    i2s_comm_fmt: i2s_lsb
+
+rtttl:
+  id: rtttl_player
+  speaker: spkr
+
 button:
   - platform: restart
     name: "Restart"
   - platform: safe_mode
     name: "Restart (safe mode)"
+  - platform: template
+    name: "Audio: test tone"
+    on_press:
+      - rtttl.play: "test:d=4,o=5,b=100:c6,e6,g6,c7,8g6,8c7"
+  - platform: template
+    name: "Audio: stop tone"
+    on_press:
+      - rtttl.stop:
   - platform: template
     name: "VK16K33: init + all segments ON"
     on_press:
