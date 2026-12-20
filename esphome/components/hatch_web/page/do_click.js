@@ -2,7 +2,7 @@ function playUri(uri) { store.set("hatch-last", uri); return act("sound", { uri 
 function openEdit(kind, i, from) {
   const x = from || step0(), plan = x.plan;
   const copy = (s, timing) => ({ ...step0(), on: s.on, rgbw: s.rgbw.slice(), b: s.b || 30, rainbow: fx(s) === "rainbow", effect: fx(s) || "none",
-    uri: s.uri || (s.stock ? LIB + (D.stock[s.stock] || "") : ""), vol: s.vol, clock: s.clock || 0, loop: s.loop !== false,
+    uri: s.uri || (s.stock ? stockUri(s.stock) : ""), vol: s.vol, clock: s.clock || 0, loop: s.loop !== false,
     timing: { ...step0().timing, ...timing } });
   S.edit = { kind, i, rev: S.items ? S.items.rev : null, name: (from && from.name) || "", h: from && from.h != null ? from.h : 19, m: from && from.m != null ? from.m : 0, days: from && from.days ? from.days : kind === "sched" ? 1 << S.day : 0,
     minutes: (from && from.minutes) || 0, enabled: from ? from.enabled !== false : true,

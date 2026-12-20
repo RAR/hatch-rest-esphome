@@ -24,7 +24,11 @@
 #                                                                     external power), read as the original does
 #                                                                     (hatch_gen1_power); off at 3.0 V on battery
 #
-# Not here: the release image's own page and signed updates (they need the card and the power chip of the 2nd
+# The Hatch's own web page (hatch_web, as hatch-plus-web.yaml puts it on the 2nd generation): http://<its address>/ on
+# the same Wi-Fi, for the light, the sound, the touch ring, schedules and settings. Without a card it offers the sounds
+# above (hatch_web.sounds) and nothing of a card's (sound files, recordings, the Hatch app's favourites).
+#
+# Not here: the release image's signed updates and its set-up and travel modes (they need the power chip of the 2nd
 # generation).
 #
 # A build of one's own, like hatch-plus-example.yaml: a git-ignored secrets.yaml with wifi_ssid, wifi_password,
@@ -372,6 +376,28 @@ api:
         success: !lambda |-
           return id(hatch_controller).set_ring_count(count);
         error_message: Ring size not saved
+  # The page's own requests and its read of the touch ring and the schedules, for Home Assistant (hatch-plus-web.yaml
+  # says how they are used).
+  - action: hatch_request
+    supports_response: only
+    variables:
+      body: string
+    then:
+    - api.respond:
+        data: !lambda |-
+          id(hatch_web_page).ha_request(body, root);
+  - action: hatch_items
+    supports_response: only
+    variables:
+      offset: int
+    then:
+    - api.respond:
+        data: !lambda |-
+          id(hatch_web_page).ha_items(offset, root);
+  - action: web_show_address
+    variables: {}
+    then:
+    - lambda: id(hatch_web_page).show_address();
 ota:
 - platform: esphome
   id: esphome_ota
@@ -935,6 +961,13 @@ sensor:
   update_interval: 60s
   lambda: return id(clock_display).key_disagreements();
 text_sensor:
+# The timezone the Hatch's clock runs on and who said it (the page's, as in hatch-plus-web.yaml).
+- platform: template
+  id: hatch_web_time_zone
+  name: Time Zone
+  icon: mdi:map-clock
+  entity_category: diagnostic
+  update_interval: never
 - platform: debug
   reset_reason:
     id: restart_reason
@@ -1058,18 +1091,22 @@ external_components:
   - hatch_night_light
   - hatch_gen1_power
   - hatch_stock_sounds
+  - hatch_web
 # The battery and the power line, as the original reads them (components/hatch_gen1_power/power_math.h).
 hatch_gen1_power:
   id: power
   battery_level:
+    id: battery
     name: Battery
   battery_voltage:
     name: Battery Voltage
   power_sense_voltage:
     name: Power Sense Voltage
   external_power:
+    id: external_power
     name: External Power Present
   charging:
+    id: charging
     name: Charging
   volume_down:
     id: btn_volume_down
@@ -1188,3 +1225,43 @@ hatch_plus:
           return button;
         gesture: !lambda |-
           return gesture;
+# The Hatch's own web page (see the top of this file). Open on the home Wi-Fi with no sign-in, as hatch-plus-web.yaml's;
+# give hatch_web.password (16 or more letters and digits) to have the browser ask for one (user name: hatch).
+hatch_web:
+  id: hatch_web_page
+  controller_id: hatch_controller
+  light_id: night_light
+  media_player_id: player
+  clock_light_id: clock_light
+  display_id: clock_display
+  loop_switch_id: loop_sound
+  clock_switch_id: show_clock
+  display_text_id: display_text
+  clock_follow_switch_id: clock_follows_light
+  lock_switch_id: toddler_lock
+  rainbow_switch_id: rainbow_switch
+  battery_id: battery
+  external_power_id: external_power
+  charging_id: charging
+  volume_limit_id: volume_limit
+  pulse_strength_id: pulse_strength
+  restart_reason_id: restart_reason
+  start_count_id: start_count
+  time_zone_id: hatch_web_time_zone
+  # The "Stock Sound" select's, by the same names (a favourite that names its stock sound is shown and played by it),
+  # each where the select plays it from on a Hatch whose chip was read.
+  sounds:
+  - {name: White Noise, uri: "hatch-noise://white"}
+  - {name: Pink Noise, uri: "hatch-stock://2"}
+  - {name: Brown Noise, uri: "hatch-noise://brown"}
+  - {name: Ocean, uri: "hatch-stock://4"}
+  - {name: Heartbeat, uri: "hatch-stock://0"}
+  - {name: Water, uri: "hatch-stock://1"}
+  - {name: Dryer, uri: "hatch-stock://3"}
+  - {name: Wind, uri: "hatch-stock://5"}
+  - {name: Rain, uri: "hatch-stock://6"}
+  - {name: Birds, uri: "hatch-stock://8"}
+  - {name: Crickets, uri: "hatch-stock://9"}
+  - {name: Brahms Lullaby, uri: "hatch-stock://10", kind: music}
+  - {name: Twinkle Twinkle, uri: "hatch-stock://12", kind: music}
+  - {name: Rock-a-bye Baby, uri: "hatch-stock://13", kind: music}

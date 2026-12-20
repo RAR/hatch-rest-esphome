@@ -152,6 +152,13 @@ struct LibraryList {
   bool more{false};
   std::string error;
 };
+// A sound the Hatch has of its own, where there is no card to read (the 1st generation: the original's sounds on its
+// flash chip, and noise made on the Hatch): its name as people know it, where it is played from, and the page's group
+// it is shown in (catalog.json's "kinds": 0 Basics, 3 Music).
+struct OwnSound {
+  std::string name, uri;
+  uint8_t kind{0};
+};
 
 class Device {
  public:
@@ -215,6 +222,10 @@ class Device {
   virtual void show_address() = 0;
   virtual void restart() = 0;
   virtual LibraryList library(const std::string &directory, int offset, int limit) = 0;
+  // A Hatch with no card (the 1st generation): no sound files, recordings or Hatch app favourites to read. The sounds
+  // it has instead (none where it has only the card's).
+  virtual bool has_card() { return true; }
+  virtual std::vector<OwnSound> own_sounds() { return {}; }
   // The favourites Hatch's own app saved on the card (one JSON text): "" and the text, or why there is none.
   virtual std::string stock_favorites(std::string &out) = 0;
   virtual bool set_sched_skip(int index, int times) = 0;

@@ -59,7 +59,13 @@ The same as [the 2nd generation's](rest-plus-2-esphome.md), with these differenc
 - **Diagnostics.** *Display Bus Errors* and *Button Read Disagreements* count trouble on the bus to the top assembly.
   The bus runs at 100 kHz (the original: 10 kHz); if either counts up, set `i2c_frequency: 10kHz` at the top of the
   config.
-- **Not here:** the release image's own page and signed updates (they depend on the card and the power chip).
+- **The page.** The Hatch's own web page at `http://<its address>/` on the same Wi-Fi, as
+  [hatch-plus-web.yaml](../esphome/hatch-plus-web.yaml) gives it on the 2nd generation: the light, the sound, the touch
+  ring, schedules, the clock, the Child Lock and settings, with the battery's readings. Without a card it offers the
+  sounds of the *Stock Sound* menu by the same names (Basics, and the three lullabies under Music), and nothing of a
+  card's: no sound files to read, recordings or uploads, nor the Hatch app's favourites. It asks for no sign-in, like
+  the 2nd generation's example; set `hatch_web.password` (16 or more letters and digits) for one (user name `hatch`).
+- **Not here:** the release image's signed updates, set-up network and travel mode (they depend on the power chip).
 
 ## Steps
 

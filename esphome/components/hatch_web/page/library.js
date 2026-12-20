@@ -31,7 +31,7 @@ async function readRecs() {
   }
   S.recs = recs; render();
 }
-const openSounds = () => { if (!S.files) readFiles(false); readRecs(); };
+const openSounds = () => { if (noCard()) return; if (!S.files) readFiles(false); readRecs(); };
 // One file from this phone onto the Hatch's card: what the Hatch plays goes the bytes as they are, anything
 // else the browser can decode goes as a WAV file made here (wav.js).
 let recInput = null;
@@ -145,13 +145,18 @@ async function upload(file, name = file.name, convert = false) {
   x.onerror = x.onabort = x.ontimeout = () => done("Can't reach the Hatch");
   x.send(body);
 }
-let entriesFor = null, recsFor = null, entriesCache = [];
+let entriesFor = null, recsFor = null, ownFor = null, cardFor = true, entriesCache = [];
 function entries() {
-  if (entriesFor === S.files && recsFor === S.recs && entriesCache.length) return entriesCache;
+  const mine = own(), card = !noCard();
+  if (entriesFor === S.files && recsFor === S.recs && ownFor === mine && cardFor === card && entriesCache.length) return entriesCache;
+  ownFor = mine; cardFor = card;
+  // A Hatch without a card: its own sounds, in the order it gives them, and nothing else.
+  if (!card) { entriesFor = S.files; recsFor = S.recs; entriesCache = [...mine.values()]; return entriesCache; }
   const basics = D.basics.map(([, p]) => entryOf(LIB + p)), seen = new Set(basics.map((b) => b.uri));
   const rest = D.classics.map(([, p]) => entryOf(LIB + p));
   for (const [uri, kind] of S.files || []) if (!seen.has(uri) && !CLASSIC.has(uri) && !HIDE.has(uri)) { seen.add(uri); rest.push(entryOf(uri, kind)); }
   for (const uri of S.recs || []) if (!seen.has(uri)) { seen.add(uri); rest.push(entryOf(uri)); }
+  for (const x of mine.values()) if (!seen.has(x.uri)) { seen.add(x.uri); rest.push({ ...x }); }
   rest.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   entriesFor = S.files; recsFor = S.recs; entriesCache = basics.concat(rest);
   return entriesCache;

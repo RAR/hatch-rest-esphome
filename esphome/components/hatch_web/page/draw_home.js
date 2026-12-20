@@ -2,7 +2,7 @@
 const step0 = () => ({ on: true, rgbw: [255, 0, 0, 0], b: 30, rainbow: false, effect: "none", uri: "", stock: "", vol: 30, clock: 0, loop: true,
   timing: { end: 0, seconds: 0, tap: 0, fade_seconds: 1 } });
 const stepText = (s) => `${s.on ? `${fx(s) ? FX[fx(s)][0] : "Light"} ${s.b}%` : "Light off"} · ${s.uri || s.stock ? `${esc(soundName(s))} ${s.vol}%` : "No sound"}${s.clock ? ` · Clock ${s.clock}%` : ""}`;
-const art = (s) => `<span class="art"><span class="disc" style="${s.on ? lampCss(s) : "--c:#27447a"}"></span><span class="tile">${s.uri || s.stock ? I.note + picImg(s.uri || LIB + (D.stock[s.stock] || "")) : s.on ? I.bulb : I.power}</span></span>`;
+const art = (s) => `<span class="art"><span class="disc" style="${s.on ? lampCss(s) : "--c:#27447a"}"></span><span class="tile">${s.uri || s.stock ? I.note + picImg(s.uri || stockUri(s.stock)) : s.on ? I.bulb : I.power}</span></span>`;
 const range = (attrs, v, min = 1) => `<input type="range" min="${min}" max="100" value="${v}" style="--p:${((v - min) / (100 - min)) * 100}%" ${attrs}>`;
 const toggle = (a, on, label, extra = "") => `<button class="sw-t ${on ? "on" : ""}" role="switch" aria-checked="${!!on}" aria-label="${label}" data-a="${a}" ${extra}><i></i></button>`;
 function soundNow() {
@@ -60,7 +60,7 @@ function home() {
         <button data-a="ringtosched" data-i="${i}">${I.cal}Schedule</button><button class="danger" data-a="delring" data-i="${i}">${I.trash}Remove</button></div>` : ""}</div>`
       : `<div class="card dim"><span class="num">${i + 1}</span><span class="main"><span class="txt"><small>Empty</small></span></span></div>`)).join("")
       + ``
-      : `<div class="empty">${I.ring}<p>Nothing on the touch ring yet.</p><button class="primary" data-a="addring">${I.plus}Add the first one</button><button class="ghost" data-a="stock-go">Bring over from the Hatch app</button></div>`}`;
+      : `<div class="empty">${I.ring}<p>Nothing on the touch ring yet.</p><button class="primary" data-a="addring">${I.plus}Add the first one</button>${noCard() ? "" : '<button class="ghost" data-a="stock-go">Bring over from the Hatch app</button>'}</div>`}`;
 }
 function sched() {
   const it = S.items, list = it.scheds.filter((x) => x.days & (1 << S.day)).sort((a, b) => a.h * 60 + a.m - (b.h * 60 + b.m));

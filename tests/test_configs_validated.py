@@ -63,6 +63,9 @@ def _pin(value):
 # What the 2nd generation's example has that this board cannot: the card's actions.
 CARD_ACTIONS = {"media_seek", "library_page", "library_read", "library_fetch", "library_fetch_status",
                 "library_fetch_cancel", "recording_begin", "recording_piece", "recording_finish", "recording_cancel"}
+# What it has that the example has not: the page's requests for Home Assistant (hatch-plus-web.yaml's, less the card's
+# favourites file and the page password, which this build has none of).
+PAGE_ACTIONS = {"hatch_request", "hatch_items", "web_show_address"}
 
 
 def test_the_first_generation_build_runs_on_its_own_16_mb_module(gen1):
@@ -79,7 +82,7 @@ def test_the_first_generation_build_runs_on_its_own_16_mb_module(gen1):
 def test_the_first_generation_build_drives_the_parts_measured_on_a_unit(gen1):
     """No part of the 2nd generation's that this board does not have (expander, power chip, card, display UART), and the
     1st generation's own where they were measured (docs/rest-plus-gen1-protocol.md)."""
-    for absent in ("hatch_expander", "hatch_plus_power", "uart", "hatch_web", "update", "hatch_status_led"):
+    for absent in ("hatch_expander", "hatch_plus_power", "uart", "update", "hatch_status_led"):
         assert absent not in gen1, absent
     assert all(source["platform"] != "sd_cache" for source in gen1["media_source"])
     # One I2C bus, the original's port 0 on GPIO0/GPIO2, with the clock and the motion sensor on it.
@@ -123,7 +126,7 @@ def test_the_first_generation_build_drives_the_parts_measured_on_a_unit(gen1):
 def test_the_first_generation_build_is_the_same_hatch_as_the_example(gen1, example):
     """The same controller and the same Home Assistant actions as the 2nd generation's example (less the card's), so the
     blueprints and apps work with it; the buttons are the five this Hatch has."""
-    assert {a["action"] for a in gen1["api"]["actions"]} == {a["action"] for a in example["api"]["actions"]} - CARD_ACTIONS
+    assert {a["action"] for a in gen1["api"]["actions"]} == {a["action"] for a in example["api"]["actions"]} - CARD_ACTIONS | PAGE_ACTIONS
     assert [b["name"] for b in gen1["hatch_plus"]["buttons"]] == [
         "touch", "volume_up", "volume_down", "brightness_up", "brightness_down"]
     assert gen1["hatch_plus"]["presets"] == example["hatch_plus"]["presets"]
@@ -152,13 +155,42 @@ def test_the_first_generation_build_is_the_same_hatch_as_the_example(gen1, examp
     assert "can_handle" in action
     resume = lambdas(gen1["hatch_plus"]["resume_uri"])
     assert "noise_source" in resume and "stock_source" in resume
-    # What this Hatch adds: its lights underneath, the health of the bus to its clock, its battery's own readings, and
-    # the choice of how its speaker is driven.
+    # What this Hatch adds: its lights underneath, the health of the bus to its clock, its battery's own readings, the
+    # choice of how its speaker is driven, and the page's timezone.
     internal = {gen1["esphome"]["name"]} | {e["name"] for domain in ("switch", "binary_sensor") for e in gen1[domain]
                                             if e.get("internal")}
-    added = names(gen1) - names(example) - internal
+    sounds = {x["name"] for x in gen1["hatch_web"]["sounds"]}  # (names of sounds on the page, not entities)
+    added = names(gen1) - names(example) - internal - sounds
     assert added == {"Status Lights", "Display Bus Errors", "Button Read Disagreements", "Battery Voltage",
-                     "Power Sense Voltage", "Charging", "Power Off", "Speaker Drive"}, added
+                     "Power Sense Voltage", "Charging", "Power Off", "Speaker Drive", "Time Zone"}, added
+
+
+def test_the_first_generation_has_the_page_with_its_own_sounds(gen1):
+    """The page as the 2nd generation's example package gives it, without a card: the same parts of the Hatch, the
+    battery's readings from this board's power component, and in place of the card's sound files the sounds of the
+    "Stock Sound" menu, by its names (a favourite that names its stock sound is found by it on the page), each from
+    where the menu plays it on a Hatch whose chip was read."""
+    import re
+    page = gen1["hatch_web"]
+    assert "source_id" not in page and not page["starter_ring"] and not page["voice_prompts"] and not page["setup_ap"]
+    wanted = {"controller_id": "hatch_controller", "light_id": "night_light", "media_player_id": "player",
+              "clock_light_id": "clock_light", "display_id": "clock_display", "display_text_id": "display_text",
+              "pulse_strength_id": "pulse_strength", "loop_switch_id": "loop_sound", "clock_switch_id": "show_clock",
+              "clock_follow_switch_id": "clock_follows_light", "lock_switch_id": "toddler_lock", "rainbow_switch_id": "rainbow_switch",
+              "volume_limit_id": "volume_limit", "restart_reason_id": "restart_reason", "start_count_id": "start_count",
+              "time_zone_id": "hatch_web_time_zone"}
+    assert {key: page.get(key) for key in wanted} == wanted
+    power = gen1["hatch_gen1_power"]
+    assert (power["battery_level"]["id"], power["external_power"]["id"], power["charging"]["id"]) == (
+        page["battery_id"], page["external_power_id"], page["charging_id"])
+    menu = entity(gen1, "select", id="stock_sound")
+    table = {name: chip if chip != "nullptr" else made for name, chip, made in re.findall(
+        r'\{"([^"]+)", (nullptr|"[^"]+"), (nullptr|"[^"]+")\}', lambdas(menu["set_action"]))}
+    sounds = page["sounds"]
+    assert [x["name"] for x in sounds] == [o for o in menu["options"] if o != "None"]
+    assert {x["name"]: f'"{x["uri"]}"' for x in sounds} == table
+    assert [x["name"] for x in sounds if x["kind"] == "music"] == ["Brahms Lullaby", "Twinkle Twinkle", "Rock-a-bye Baby"]
+    assert all(x["kind"] in ("basics", "music") for x in sounds)
 
 
 def test_the_first_generation_probe_is_the_rest_plus_probe_on_a_16_mb_flash():

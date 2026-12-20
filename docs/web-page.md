@@ -11,6 +11,11 @@ packages:
   web: !include hatch-plus-web.yaml
 ```
 
+A 1st generation Rest+ (no card) has it in [hatch-gen1.yaml](../esphome/hatch-gen1.yaml): there the config names the
+Hatch's own sounds (`hatch_web.sounds`: name, address, the page's group) and gives no `source_id`, and the page offers
+those sounds and nothing of a card's (sound files, recordings and uploads, the Hatch app's favourites, the place in a
+track). `GET /api/about` then says `"card": false` and lists them in `sounds`.
+
 The connection is plain HTTP: keep the page on a trusted home network. The page answers only when opened by the
 Hatch's IP address, its name, `<name>.local`, or a name a home router gives it (`<name>.lan`, `.home`, `.internal`,
 `.localdomain`, `.home.arpa`); any other name gets "Open the Hatch by its own address".

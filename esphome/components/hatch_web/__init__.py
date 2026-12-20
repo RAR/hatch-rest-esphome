@@ -29,17 +29,29 @@ CONF_TRAVEL_MODE = "travel_mode"
 HatchPlusPower = cg.esphome_ns.namespace("hatch_plus_power").class_("HatchPlusPower", cg.Component)
 REQUIRED = {
     "controller_id": HatchPlus, "light_id": light.LightState, "media_player_id": media_player.MediaPlayer,
-    "source_id": SdCacheMediaSource, "clock_light_id": light.LightState, "display_id": HatchDisplay,
+    "clock_light_id": light.LightState, "display_id": HatchDisplay,
     "loop_switch_id": switch.Switch, "clock_switch_id": switch.Switch, "clock_follow_switch_id": switch.Switch,
     "lock_switch_id": switch.Switch, "rainbow_switch_id": switch.Switch,
 }
-OPTIONAL = {"battery_id": sensor.Sensor, "external_power_id": binary_sensor.BinarySensor, "wireless_power_id": binary_sensor.BinarySensor,
+OPTIONAL = {
+            # The card's sound source (the 2nd generation): its sound files, recordings, the Hatch app's favourites, the
+            # place in a track. A Hatch without a card (the 1st generation) names its own sounds instead (`sounds`).
+            "source_id": SdCacheMediaSource,
+            "battery_id": sensor.Sensor, "external_power_id": binary_sensor.BinarySensor, "wireless_power_id": binary_sensor.BinarySensor,
             "charging_id": binary_sensor.BinarySensor,
             # For the page where there is no Home Assistant: the loudest volume, and what the unit reports about itself.
             "volume_limit_id": number.Number, "pulse_strength_id": number.Number, "amplifier_problem_id": binary_sensor.BinarySensor,
             "restart_reason_id": text_sensor.TextSensor, "start_count_id": sensor.Sensor,
             # Where the timezone in use, and who said it, is told to Home Assistant.
             "time_zone_id": text_sensor.TextSensor}
+
+# The page's groups of sounds, in its order (catalog.json's "kinds").
+SOUND_KINDS = ["basics", "sleep", "stories", "music", "meditation", "wake_ups"]
+OWN_SOUND = cv.Schema({
+    cv.Required("name"): cv.All(cv.string_strict, cv.Length(min=1, max=40)),
+    cv.Required("uri"): cv.All(cv.string_strict, Match(r"[a-z][a-z-]*://\S+\Z")),
+    cv.Optional("kind", default="basics"): cv.one_of(*SOUND_KINDS, lower=True),
+})
 
 CONFIG_SCHEMA = cv.Schema({
     cv.GenerateID(): cv.declare_id(HatchWeb),
@@ -49,6 +61,10 @@ CONFIG_SCHEMA = cv.Schema({
     # A Hatch that no Home Assistant has connected to scrolls its address across the clock once it has joined the
     # Wi-Fi (and again if the address changes): that is how someone without Home Assistant finds this page.
     cv.Optional(CONF_SHOW_ADDRESS_AT_START, default=True): cv.boolean,
+    # The sounds the Hatch has of its own, offered on the page in this order: for a Hatch without a card, whose page
+    # then has no sound files, recordings or Hatch app favourites to read. A name the Hatch's "Stock Sound" select
+    # has too is how a favourite that names its stock sound is shown and played again.
+    cv.Optional("sounds", default=[]): cv.ensure_list(OWN_SOUND),
     cv.Optional(CONF_PASSWORD): cv.All(cv.string_strict, Match(r"[A-Za-z0-9._~-]{16,63}\Z")),
     cv.Optional(CONF_FIRST_LOGIN_PASSWORD): cv.All(cv.string_strict, Match(r"[A-Za-z0-9._~-]{8,63}\Z")),
     # The page asks for no sign-in until its people choose a password on it (Settings); they can take it off again.
@@ -94,6 +110,8 @@ CONFIG_SCHEMA = cv.Schema({
 
 
 def _validate_setup(config):
+    if "source_id" not in config and (config["starter_ring"] or config["voice_prompts"]):
+        raise cv.Invalid("starter_ring and voice_prompts play the card's sounds: they need source_id")
     # ESPHome sizes the network's table of connections from what its components say they need. Nothing spoke for the
     # browsers on this page or for the update's own request: with Home Assistant, Music Assistant and a browser all
     # coming back after a start the table was full, and the page turned connections away for a minute or two
@@ -129,6 +147,10 @@ async def to_code(config):
     for key in list(REQUIRED) + [k for k in OPTIONAL if k in config]:
         cg.add(getattr(var, "set_" + key[:-3])(await cg.get_variable(config[key])))
     cg.add(var.set_show_address_at_start(config[CONF_SHOW_ADDRESS_AT_START]))
+    if "source_id" in config:
+        cg.add_define("USE_HATCH_WEB_CARD")
+    for sound in config["sounds"]:
+        cg.add(var.add_own_sound(sound["name"], sound["uri"], SOUND_KINDS.index(sound["kind"])))
     if CONF_PASSWORD in config:
         cg.add(var.set_password(config[CONF_PASSWORD]))
     if CONF_FIRST_LOGIN_PASSWORD in config:

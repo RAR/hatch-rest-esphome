@@ -156,10 +156,16 @@ void HatchWeb::take_upload_(AsyncWebServerRequest *request, const uint8_t *data,
     this->up_ = Up::TAKING;
   }
   if (this->up_ != Up::TAKING) return;
+#ifdef USE_HATCH_WEB_CARD
   const std::string error = this->source_->recording_write(data, len);
+  const int status = error == sd_cache::recordings::FORMATS ? 415 : 500;
+#else
+  const std::string error = "This Hatch cannot take recordings";  // (not reached: without a card the begin is refused)
+  const int status = 500;
+#endif
   if (!error.empty()) {  // (nothing of it is left on the card)
     this->up_ = Up::FAILED;
-    this->up_reply_ = internal::fail(error.c_str(), error == sd_cache::recordings::FORMATS ? 415 : 500);
+    this->up_reply_ = internal::fail(error.c_str(), status);
     return;
   }
   this->up_received_ += len;

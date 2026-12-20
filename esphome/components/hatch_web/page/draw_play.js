@@ -15,8 +15,8 @@ function lightControls(l, pre, editing) {
 const clockLevel = (pre, own, level, note) => `<div class="lbl sub">Brightness${note ? ` · ${note}` : ""}</div><div class="seg mini"><button class="${own ? "" : "on"}" data-a="${pre}clockauto" data-v="1" aria-pressed="${!own}">Same as the light</button><button class="${own ? "on" : ""}" data-a="${pre}clockauto" data-v="0" aria-pressed="${!!own}">Its own</button></div>
   ${own ? `<div class="row last">${I.clock}${range(`data-k="${pre === "e-" ? "e-clock" : "kb"}" aria-label="Clock brightness"`, level)}<span class="val">${level}%</span></div>` : ""}`;
 function soundList(mode, chosen) {
-  const all = entries(), q = S.q.trim().toLowerCase(), playing = S.s.sound.state !== "idle" ? S.s.sound.uri : "";
-  const kinds = KINDS.map((k, i) => [i, k]).filter(([i]) => i === REC || all.some((x) => x.kind === i)), mine = !q && S.kind === REC;
+  const all = entries(), q = S.q.trim().toLowerCase(), playing = S.s.sound.state !== "idle" ? S.s.sound.uri : "", card = !noCard();
+  const kinds = KINDS.map((k, i) => [i, k]).filter(([i]) => (i === REC && card) || all.some((x) => x.kind === i)), mine = !q && S.kind === REC && card;
   const list = q ? all.filter((x) => x.name.toLowerCase().includes(q) || x.who.toLowerCase().includes(q)) : all.filter((x) => x.kind === S.kind);
   const mark = mode === "pick" ? chosen : playing;
   const add = !mine ? "" : S.up ? `<div class="uprow"><span>${esc(S.up.name)}</span>${S.up.converting ? `<span>Converting…</span>` : `<progress max="100" value="${S.up.pct}"></progress><span class="val">${S.up.pct}%</span>`}</div>`
@@ -31,7 +31,7 @@ function soundList(mode, chosen) {
       ${mode === "pick" ? `<button class="iconbtn" data-a="preview" data-v="${esc(x.uri)}" aria-label="Play ${esc(x.name)} on the Hatch">${I.play}</button>` : ""}${recMenu(x)}</div>`).join("");
   return `<input class="search" type="text" data-k="q" value="${esc(S.q)}" placeholder="Search ${all.length} sounds" aria-label="Search sounds">
     <div class="kinds fit" style="--kf:${S.kf || 13.5}px">${kinds.map(([i, k]) => `<button class="chip ${!q && S.kind === i ? "sel" : ""}" data-a="kind" data-v="${i}" aria-pressed="${!q && S.kind === i}"${i === REC ? ` aria-label="${k}" title="${k}">${I.mic}` : `>${k}`}</button>`).join("")}</div>
-    ${S.files ? "" : `<div class="warn"><span>${S.reading ? "Reading the sounds on the card…" : "This Hatch has hundreds more sounds on its card."}</span>${S.reading ? "" : `<button class="primary" data-a="readfiles">Read the sound list</button>`}</div>`}
+    ${S.files || !card ? "" : `<div class="warn"><span>${S.reading ? "Reading the sounds on the card…" : "This Hatch has hundreds more sounds on its card."}</span>${S.reading ? "" : `<button class="primary" data-a="readfiles">Read the sound list</button>`}</div>`}
     <div id="list">${add}${rows}</div>`;
 }
 function play() {

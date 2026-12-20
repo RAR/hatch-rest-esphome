@@ -121,6 +121,8 @@ class HatchPlus : public Component, private Actuator, private RoutineHost, priva
   // Optional. After a restart that was not a power cut, go back to the light and the card sound that were on (see
   // ResumeRecord). `uri` says what is playing now ("" when nothing that can be started again).
   void set_resume_uri(std::function<std::string()> &&uri) { resume_uri_ = std::move(uri); }
+  // What that says is playing now ("" without it): for a page that has no card source to ask (hatch_web).
+  std::string playing_sound_uri() const { return resume_uri_ ? resume_uri_() : std::string(); }
   // Where the note is kept. On the device this is set in setup(); a test gives its own.
   void set_resume_store(ResumeRecord *store) { resume_ = store; }
   void set_routine_resume_store(RoutineResume *store) { routine_resume_ = store; }

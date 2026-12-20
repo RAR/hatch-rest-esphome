@@ -153,7 +153,9 @@ void HatchWeb::loop() {
       delete job;  // nobody is waiting for it any more
     }
   }
+#ifdef USE_HATCH_WEB_CARD
   if (this->source_->recording_active() && this->source_->recording_idle_ms() > UPLOAD_QUIET_MS) this->source_->recording_abort_page();
+#endif
   if (const uint32_t left = this->up_stack_left_.exchange(0); left != 0)
     ESP_LOGD(TAG, "A recording was taken; the web server's task had %u bytes of stack to spare", static_cast<unsigned>(left));
 #ifdef USE_HATCH_WEB_SETUP

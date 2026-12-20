@@ -13,8 +13,26 @@ const HIDE = new Set(D.hide.map((p) => LIB + p));
 // What people put on the card themselves: its own group, after the catalogue's. A recording's title is its file name.
 const REC = D.kinds.length, KINDS = D.kinds.concat("My recordings"), REC_DIR = "/Recordings";
 const isRec = (uri) => uri.startsWith(LIB + REC_DIR + "/");
+// The sounds a Hatch has of its own ("sounds" of /api/about: [name, address, group]), by address. A Hatch without a
+// card ("card": false) has only these: no files to read, no recordings, no Hatch app favourites.
+const NO_SOUNDS = [];
+let ownFrom = NO_SOUNDS, ownMap = new Map();
+const own = () => {
+  const list = (S.about && S.about.sounds) || NO_SOUNDS;
+  if (list !== ownFrom) { ownFrom = list; ownMap = new Map(list.map(([name, uri, kind]) => [uri, { uri, name, kind, sec: 0, who: "" }])); }
+  return ownMap;
+};
+const noCard = () => !!S.about && S.about.card === false;
+// Where the stock sound a favourite names is: on the card, or the Hatch's own sound of that name.
+const stockUri = (name) => {
+  if (!noCard()) return LIB + (D.stock[name] || "");
+  for (const x of own().values()) if (x.name === name) return x.uri;
+  return "";
+};
 // One entry of the sound lists, from a file's address.
 const entryOf = (uri, dirKind) => {
+  const mine = own().get(uri);
+  if (mine) return { ...mine };
   if (isRec(uri)) return { uri, name: uri.split("/").pop().replace(/\.[a-z0-9]+$/i, ""), kind: REC, sec: 0, who: "", rec: true };
   const file = decodeURIComponent(uri.split("/").pop() || ""), c = D.catalog[file] || (CAT && CAT.catalog[file]);
   if (BASIC.has(uri)) return { uri, name: BASIC.get(uri), kind: 0, sec: 0, who: "" };
@@ -24,7 +42,7 @@ const entryOf = (uri, dirKind) => {
 };
 const soundName = (step) => {
   if (step.uri) return entryOf(step.uri).name;
-  if (step.stock) return entryOf(LIB + (D.stock[step.stock] || "")).name || step.stock;
+  if (step.stock) return entryOf(stockUri(step.stock)).name || step.stock;
   return "";
 };
 /* ---------- pictures and more titles: the Home Assistant card's public catalogue, when this browser reaches it ---------- */

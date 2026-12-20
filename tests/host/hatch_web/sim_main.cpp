@@ -50,6 +50,16 @@ int main() {
       // "own" puts the page there, "window" presses the bottom button.
       else if (what == "own") { dev.setup_network = on; dev.wifi_kept = true; window = false; }
       else if (what == "window") window = on;
+      // A Hatch without a card (the 1st generation): its own sounds, as hatch-gen1.yaml names them.
+      else if (what == "nocard") {
+        dev.has_sd = !on;
+        dev.own = !on ? std::vector<OwnSound>{} : std::vector<OwnSound>{
+            {"White Noise", "hatch-noise://white", 0}, {"Pink Noise", "hatch-stock://2", 0}, {"Brown Noise", "hatch-noise://brown", 0},
+            {"Ocean", "hatch-stock://4", 0}, {"Heartbeat", "hatch-stock://0", 0}, {"Water", "hatch-stock://1", 0},
+            {"Dryer", "hatch-stock://3", 0}, {"Wind", "hatch-stock://5", 0}, {"Rain", "hatch-stock://6", 0},
+            {"Birds", "hatch-stock://8", 0}, {"Crickets", "hatch-stock://9", 0}, {"Brahms Lullaby", "hatch-stock://10", 3},
+            {"Twinkle Twinkle", "hatch-stock://12", 3}, {"Rock-a-bye Baby", "hatch-stock://13", 3}};
+      }
       else if (what == "tick") { if (dev.sound_now.state == Playing::PLAYING && dev.sound_now.position >= 0) dev.sound_now.position += 30; }
       else if (what == "log") {
         JsonDocument d;

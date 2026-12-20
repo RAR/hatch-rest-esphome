@@ -63,7 +63,7 @@ const soundGuess = (uri, vol) => ({
   done: (r) => (uri ? r.sound.state === "playing" && r.sound.uri === uri : r.sound.state === "idle") });
 const both = (...gs) => ({ apply: (s) => gs.forEach((g) => g.apply(s)), done: (r) => gs.every((g) => g.done(r)) });
 const itemGuess = (x, fav) => both(lightGuess(x.on ? { on: true, rgbw: x.rgbw, b: x.b, effect: fx(x) || "none" } : { on: false }),
-  soundGuess(x.uri || (x.stock ? LIB + (D.stock[x.stock] || "") : ""), x.vol), ...(fav == null ? [] : [pathGuess("fav", fav)]));
+  soundGuess(x.uri || (x.stock ? stockUri(x.stock) : ""), x.vol), ...(fav == null ? [] : [pathGuess("fav", fav)]));
 const listGuess = (change) => { let was; return { now: () => { if (S.items) { was = JSON.stringify(S.items); change(S.items); } }, undo: () => { if (was && S.items) S.items = JSON.parse(was); } }; };
 async function poll() {
   // (While a recording goes up the Hatch answers nothing else: it takes one request at a time.)
@@ -79,10 +79,10 @@ async function poll() {
     // What is kept on the Hatch, and what stays as it is until its next start: read once, and again when "rev" changes.
     if (!s.first_login && !s.needs_button) {
       if (!S.items || s.rev !== S.items.rev || s.rev !== rev) S.items = await get("/api/items");
-      // The sounds on the card: read by itself once a browser (kept there), not only when the sound list is opened.
-      if (!S.files && !S.autoFiles && !s.setup) { S.autoFiles = true; readFiles(false); }
       // (Also when a page password is set or taken off: what the Hatch tells about itself depends on it.)
       if (!S.about || s.rev !== S.about.rev || S.aboutSigned !== s.has_password) { S.about = await get("/api/about"); S.aboutSigned = s.has_password; }
+      // The sounds on the card: read by itself once a browser (kept there), not only when the sound list is opened.
+      if (!S.files && !S.autoFiles && !s.setup && !noCard()) { S.autoFiles = true; readFiles(false); }
     }
     if (s.label || s.name) document.title = s.label || s.name;
     // Where it is and what time it is come from this phone or computer by themselves, once a page load, when the

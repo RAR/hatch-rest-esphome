@@ -917,6 +917,27 @@ int main() {
     assert(std::string(up["formats"] | "") == esphome::sd_cache::recordings::FORMATS && up["types"].size() == 2 && up["types"][0] == "mp3" && up["types"][1] == "wav");
     std::printf("about: ok\n");
   }
+  {  // A Hatch without a card names its own sounds, and offers nothing that needs a card.
+    Rig r;
+    assert(r.get("/api/about")["card"].isNull() && r.doc["sounds"].isNull() && !r.doc["limits"]["upload"].isNull());
+    r.dev.has_sd = false;
+    r.dev.own = {{"White Noise", "hatch-noise://white", 0}, {"Ocean", "hatch-stock://4", 0}, {"Twinkle Twinkle", "hatch-stock://12", 3}};
+    auto &about = r.get("/api/about");
+    assert(r.status == 200 && about["card"] == false && about["sounds"].size() == 3 && about["limits"]["upload"].isNull());
+    assert(about["sounds"][0][0] == "White Noise" && about["sounds"][0][1] == "hatch-noise://white" && about["sounds"][0][2] == 0);
+    assert(about["sounds"][2][0] == "Twinkle Twinkle" && about["sounds"][2][1] == "hatch-stock://12" && about["sounds"][2][2] == 3);
+    assert(!about["limits"]["password"].isNull() && about["limits"]["label"] == 32);
+    // Its own sounds play, and go on the touch ring like any other.
+    assert(r.ok(R"({"op":"sound","uri":"hatch-stock://4"})") && r.dev.sound_now.uri == "hatch-stock://4");
+    assert(r.ok(R"({"op":"ring_save","name":"Ocean","step":{"on":true,"rgbw":[0,0,255,0],"b":5,"vol":35,"uri":"hatch-stock://4"}})"));
+    assert(std::string(r.get("/api/items")["ring"][0]["uri"] | "") == "hatch-stock://4");
+    // No card to read.
+    assert(r.get("/api/library", "dir=%2FSleep_Sounds").isNull() == false && r.status == 404 && std::string(r.doc["error"] | "") == "This Hatch has no card");
+    // No recording is taken.
+    const auto begin = r.api.handle(Request{true, "/api/upload", "name=a.mp3", "", false, UploadStep::BEGIN, 5000});
+    assert(begin.status == 409 && begin.body.find("cannot take recordings") != std::string::npos && r.dev.incoming.empty());
+    std::printf("no card: ok\n");
+  }
   {  // Nothing is installed over a firmware that is still on trial.
     Rig r;
     r.dev.up.supported = true; r.dev.up.state = 2; r.dev.up.trial = true;

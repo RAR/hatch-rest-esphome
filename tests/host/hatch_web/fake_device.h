@@ -254,10 +254,14 @@ class FakeDevice : public Device {
   bool capture_night_light() override { log.push_back("night"); return light_now.on; }
   void show_address() override { log.push_back("address"); }
   void restart() override { log.push_back("restart"); }
+  // A Hatch without a card (the 1st generation): its own sounds instead, and what needs the card refused.
+  bool has_sd{true};
+  std::vector<OwnSound> own;
   std::string stock_text;
   std::string stock_favorites(std::string &out) override { if (stock_text.empty()) return "This Hatch has no favourites saved by the Hatch app"; out = stock_text; return ""; }
   LibraryList library(const std::string &directory, int offset, int limit) override {
     LibraryList out;
+    if (!has_sd) { out.error = "This Hatch has no card"; return out; }
     const auto it = card.find(directory);
     if (it == card.end() || offset < 0) { out.error = "Directory unavailable"; return out; }
     const auto &all = it->second;
@@ -274,7 +278,10 @@ class FakeDevice : public Device {
     for (const auto &e : card["/Recordings"]) if (e.uri == "hatch-library://" + path) return true;
     return false;
   }
+  bool has_card() override { return has_sd; }
+  std::vector<OwnSound> own_sounds() override { return own; }
   std::string recording_begin(const std::string &given, uint64_t bytes) override {
+    if (!has_sd) return Device::recording_begin(given, bytes);
     namespace rec = sd_cache::recordings;
     if (card_busy) return rec::refusal({true, true, false, false, true});
     if (!incoming.empty()) return "Another recording is being added";

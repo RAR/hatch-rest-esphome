@@ -64,10 +64,15 @@ SoundNow HatchWeb::sound() {
   now.muted = this->player_->is_muted();
   now.loop = this->loop_switch_->state;
   if (now.state != Playing::IDLE) {
+#ifdef USE_HATCH_WEB_CARD
     now.uri = this->source_->current_uri();
     const int32_t position = this->source_->position_ms();
     if (position >= 0) now.position = position / 1000.0f;
     now.duration = this->source_->duration_ms() / 1000.0f;
+#else
+    // The Hatch's own sounds play round and round: an address, and no place in a track.
+    now.uri = this->controller_->playing_sound_uri();
+#endif
   }
   return now;
 }
@@ -255,9 +260,11 @@ bool HatchWeb::set_sound_depth(int percent) {
 }
 HealthNow HatchWeb::health() {
   HealthNow h;
+#ifdef USE_HATCH_WEB_CARD
   h.card_problem = this->source_->card_problem();
   h.sound_stuck = this->source_->task_stuck();
   h.reconnecting = this->source_->reconnecting();
+#endif
   h.amp_problem = this->amplifier_problem_ != nullptr && this->amplifier_problem_->state;
   if (this->restart_reason_ != nullptr && this->restart_reason_->has_state()) h.restart_reason = this->restart_reason_->state;
   if (this->start_count_ != nullptr && this->start_count_->has_state() && std::isfinite(this->start_count_->state))
@@ -357,7 +364,13 @@ void HatchWeb::set_loop(bool loop) {
   if (loop) this->loop_switch_->turn_on(); else this->loop_switch_->turn_off();
 }
 bool HatchWeb::seek(float position_s, float duration_s) {
+#ifdef USE_HATCH_WEB_CARD
   return this->source_->seek(static_cast<uint32_t>(position_s * 1000.0f), static_cast<uint32_t>(duration_s * 1000.0f));
+#else
+  (void) position_s;
+  (void) duration_s;
+  return false;
+#endif
 }
 void HatchWeb::set_locked(bool locked) {
   if (locked) this->lock_switch_->turn_on(); else this->lock_switch_->turn_off();
@@ -379,6 +392,18 @@ void HatchWeb::show_address() {
   const std::string ip = this->net().ip;
   if (!ip.empty()) this->display_->show_scrolling_text_once(ip);
 }
+#ifndef USE_HATCH_WEB_CARD
+static const char *const NO_CARD = "This Hatch has no card";
+std::string HatchWeb::stock_favorites(std::string &out) { (void) out; return NO_CARD; }
+LibraryList HatchWeb::library(const std::string &directory, int offset, int limit) {
+  (void) directory;
+  (void) offset;
+  (void) limit;
+  LibraryList out;
+  out.error = NO_CARD;
+  return out;
+}
+#else
 std::string HatchWeb::stock_favorites(std::string &out) { return this->source_->stock_routines(out); }
 LibraryList HatchWeb::library(const std::string &directory, int offset, int limit) {
   LibraryList out;
@@ -390,5 +415,6 @@ LibraryList HatchWeb::library(const std::string &directory, int offset, int limi
   for (const auto &e : page.entries) out.entries.push_back(LibraryEntry{e.name, e.uri, e.is_directory, e.size_bytes});
   return out;
 }
+#endif
 }  // namespace esphome::hatch_web
 #endif  // USE_ESP32

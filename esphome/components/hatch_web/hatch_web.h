@@ -23,7 +23,10 @@
 #include "esphome/components/hatch_plus/hatch_plus.h"
 #include "esphome/components/light/light_state.h"
 #include "esphome/components/media_player/media_player.h"
+// The card's sound source (sd_cache), where the Hatch has a card (source_id given: USE_HATCH_WEB_CARD).
+#ifdef USE_HATCH_WEB_CARD
 #include "esphome/components/sd_cache/sd_cache_media_source.h"
+#endif
 #include "esphome/components/sensor/sensor.h"
 #ifdef USE_HATCH_WEB_OTA_PASSWORD
 #include "esphome/components/esphome/ota/ota_esphome.h"
@@ -69,7 +72,11 @@ class HatchWeb final : public Component, public AsyncWebHandler, public Device, 
   void set_controller(hatch_plus::HatchPlus *v) { controller_ = v; }
   void set_light(light::LightState *v) { light_ = v; }
   void set_media_player(media_player::MediaPlayer *v) { player_ = v; }
+#ifdef USE_HATCH_WEB_CARD
   void set_source(sd_cache::SdCacheMediaSource *v) { source_ = v; }
+#endif
+  // A sound the Hatch has of its own, for the page (in the order given): see OwnSound.
+  void add_own_sound(const char *name, const char *uri, uint8_t kind) { own_.push_back(OwnSound{name, uri, kind}); }
   void set_clock_light(light::LightState *v) { clock_light_ = v; }
   void set_display(hatch_display::HatchDisplay *v) { display_ = v; }
   void set_loop_switch(switch_::Switch *v) { loop_switch_ = v; }
@@ -133,6 +140,10 @@ class HatchWeb final : public Component, public AsyncWebHandler, public Device, 
   void set_forget_stock_data(bool v) { forget_stock_ = v; }
   void set_voice(bool v) { voice_ = v; }
   void set_starter_ring(bool v) { starter_ring_ = v; }
+#ifdef USE_TEXT
+  // The text the clock scrolls while "Show the clock" is off: a build with or without the page's updates has it.
+  void set_display_text(text::Text *t) { display_text_ = t; }
+#endif
 #ifdef USE_HATCH_WEB_UPDATE
   void set_update(update::UpdateEntity *u) { updater_ = u; }
   void set_update_component(Component *c) { update_component_ = c; }
@@ -140,7 +151,6 @@ class HatchWeb final : public Component, public AsyncWebHandler, public Device, 
   void set_early_update(switch_::Switch *s) { early_update_ = s; }
 #ifdef USE_TEXT
   void set_update_address(text::Text *t) { update_address_ = t; }
-  void set_display_text(text::Text *t) { display_text_ = t; }
   void update_address(const std::string &url) override { if (update_address_ != nullptr) update_address_->make_call().set_value(url).perform(); }
 #endif
   void update_automatic(bool on) override { if (auto_update_ != nullptr) { if (on) auto_update_->turn_on(); else auto_update_->turn_off(); } }
@@ -245,6 +255,12 @@ class HatchWeb final : public Component, public AsyncWebHandler, public Device, 
   void show_address() override;
   void restart() override { restart_at_ = (millis() + 700) | 1u; }  // never 0: that means "none asked for"
   LibraryList library(const std::string &directory, int offset, int limit) override;
+#ifdef USE_HATCH_WEB_CARD
+  bool has_card() override { return true; }
+#else
+  bool has_card() override { return false; }
+#endif
+  std::vector<OwnSound> own_sounds() override { return own_; }
   std::string stock_favorites(std::string &out) override;
   bool set_sched_skip(int index, int times) override;
   int loudest() override;
@@ -256,6 +272,7 @@ class HatchWeb final : public Component, public AsyncWebHandler, public Device, 
   void set_source(const char *who) override;
   void set_by_hand(bool on) override { this->controller_->set_by_hand(on); }
   std::string update_password() override { return this->ota_password_; }
+#ifdef USE_HATCH_WEB_CARD
   std::string recording_begin(const std::string &name, uint64_t bytes) override { return this->source_->recording_begin(name, bytes); }
   std::string recording_finish(std::string &path) override { return this->source_->recording_finish(path); }
   void recording_abort() override { this->source_->recording_abort_page(); }
@@ -263,6 +280,7 @@ class HatchWeb final : public Component, public AsyncWebHandler, public Device, 
   std::string recording_rename(const std::string &path, const std::string &title, std::string &new_path) override {
     return this->source_->recording_rename(path, title, new_path);
   }
+#endif
 
  protected:
   // One request on its way from the web server's task to the main loop and back. Whoever loses the race for
@@ -305,7 +323,10 @@ class HatchWeb final : public Component, public AsyncWebHandler, public Device, 
   hatch_plus::HatchPlus *controller_{nullptr};
   light::LightState *light_{nullptr}, *clock_light_{nullptr};
   media_player::MediaPlayer *player_{nullptr};
+#ifdef USE_HATCH_WEB_CARD
   sd_cache::SdCacheMediaSource *source_{nullptr};
+#endif
+  std::vector<OwnSound> own_;
   hatch_display::HatchDisplay *display_{nullptr};
   switch_::Switch *loop_switch_{nullptr}, *clock_switch_{nullptr}, *clock_follow_{nullptr}, *lock_switch_{nullptr}, *rainbow_{nullptr};
   sensor::Sensor *battery_{nullptr};
@@ -366,8 +387,10 @@ class HatchWeb final : public Component, public AsyncWebHandler, public Device, 
   switch_::Switch *early_update_{nullptr};
 #ifdef USE_TEXT
   text::Text *update_address_{nullptr};
-  text::Text *display_text_{nullptr};
 #endif
+#endif
+#ifdef USE_TEXT
+  text::Text *display_text_{nullptr};
 #endif
 #ifdef USE_HATCH_WEB_SETUP
   uint32_t wifi_apply_at_{0};

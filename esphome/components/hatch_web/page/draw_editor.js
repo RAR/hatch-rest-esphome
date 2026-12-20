@@ -37,5 +37,5 @@ function editor() {
 }
 function picker() {
   const s = S.edit.step;
-  return `<button class="nonebtn ${s.uri || s.stock ? "" : "sel"}" data-a="picknone">${I.mute}No sound</button>${soundList("pick", s.uri || (s.stock ? LIB + (D.stock[s.stock] || "") : ""))}`;
+  return `<button class="nonebtn ${s.uri || s.stock ? "" : "sel"}" data-a="picknone">${I.mute}No sound</button>${soundList("pick", s.uri || (s.stock ? stockUri(s.stock) : ""))}`;
 }

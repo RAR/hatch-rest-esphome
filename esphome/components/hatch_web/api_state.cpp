@@ -1,8 +1,17 @@
 // The Hatch's page, what it reads: the state, what stays until the next start, the touch ring and the schedules,
 // what happened lately, and the card's sound files (web_api.h).
 #include "web_api.h"
+#include <cmath>
+// A build has the 2nd generation's card and power chip only where it uses them: ESPHome puts a component's files into
+// a build only when the configuration has the component (the 1st generation's has neither).
+#if __has_include("esphome/components/hatch_plus_power/battery_display.h")
 #include "esphome/components/hatch_plus_power/battery_display.h"
+#define HATCH_WEB_CHARGE_ESTIMATE
+#endif
+#if __has_include("esphome/components/sd_cache/recordings.h")
 #include "esphome/components/sd_cache/recordings.h"
+#define HATCH_WEB_RECORDINGS
+#endif
 
 namespace esphome::hatch_web {
 // What does not change while the Hatch runs and costs something to put together or is better not sent every few
@@ -30,12 +39,29 @@ Reply Api::about_(const access::Where &where) {
   password["marks"] = limits::PASSWORD_MARKS;
   password["rule"] = limits::PASSWORD_RULE;
   lim["label"] = limits::LABEL_MAX;
-  auto upload = lim["upload"].to<JsonObject>();
-  upload["max_bytes"] = sd_cache::recordings::MAX_BYTES;
-  upload["formats"] = sd_cache::recordings::FORMATS;
-  auto types = upload["types"].to<JsonArray>();
-  for (const auto kind : {sd_cache::audio_ext::Kind::MP3, sd_cache::audio_ext::Kind::WAV, sd_cache::audio_ext::Kind::FLAC})
-    if (sd_cache::audio_ext::storable(kind)) types.add(sd_cache::audio_ext::ending(kind));
+  // A Hatch without a card says so, and names the sounds it has instead (each [name, address, group]): the page
+  // offers those, and nothing of a card's.
+  const bool card = dev_.has_card();
+  if (!card) doc["card"] = false;
+  if (const auto own = dev_.own_sounds(); !own.empty()) {
+    auto sounds = doc["sounds"].to<JsonArray>();
+    for (const auto &s : own) {
+      auto e = sounds.add<JsonArray>();
+      e.add(s.name);
+      e.add(s.uri);
+      e.add(s.kind);
+    }
+  }
+#ifdef HATCH_WEB_RECORDINGS
+  if (card) {
+    auto upload = lim["upload"].to<JsonObject>();
+    upload["max_bytes"] = sd_cache::recordings::MAX_BYTES;
+    upload["formats"] = sd_cache::recordings::FORMATS;
+    auto types = upload["types"].to<JsonArray>();
+    for (const auto kind : {sd_cache::audio_ext::Kind::MP3, sd_cache::audio_ext::Kind::WAV, sd_cache::audio_ext::Kind::FLAC})
+      if (sd_cache::audio_ext::storable(kind)) types.add(sd_cache::audio_ext::ending(kind));
+  }
+#endif
   return internal::json(doc);
 }
 Reply Api::state_(const access::Where &where) {
@@ -93,7 +119,9 @@ Reply Api::state_(const access::Where &where) {
   if (p.battery >= 0 && (p.external || p.wireless)) {
     power["charging"] = p.charging;
     // How long until it reads full, by the rates the shown level rises with while charging (an estimate).
+#ifdef HATCH_WEB_CHARGE_ESTIMATE
     if (p.charging) power["full_min"] = static_cast<int>(std::lround(hatch_plus_power::BatteryDisplay::minutes_to_full(p.battery)));
+#endif
   }
   const auto l = dev_.light();
   auto light = doc["light"].to<JsonObject>();
