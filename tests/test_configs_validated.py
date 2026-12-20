@@ -112,6 +112,10 @@ def test_the_first_generation_build_drives_the_parts_measured_on_a_unit(gen1):
     assert differential["platform"] == "hatch_differential" and differential["output_speaker"] == i2s["id"]
     [player] = gen1["media_player"]
     assert player["media_pipeline"]["speaker"] == differential["id"]
+    # Differential by default; one channel only, as the original drives it, to compare by ear (kept over a restart).
+    drive = entity(gen1, "select", id="speaker_drive")
+    assert drive["options"] == ["Differential", "Left only", "Right only"] and drive["initial_option"] == "Differential"
+    assert drive["restore_value"] is True and f"id({differential['id']}).set_drive(" in lambdas(drive["on_value"])
     [i2s] = gen1["i2s_audio"]
     assert (_pin(i2s["i2s_lrclk_pin"]), _pin(i2s["i2s_bclk_pin"])) == (25, 26)
 
@@ -124,18 +128,37 @@ def test_the_first_generation_build_is_the_same_hatch_as_the_example(gen1, examp
         "touch", "volume_up", "volume_down", "brightness_up", "brightness_down"]
     assert gen1["hatch_plus"]["presets"] == example["hatch_plus"]["presets"]
     assert gen1["hatch_plus"]["stock_interaction"] is True
-    # Sounds without a card: the Hatch makes its own, and streams; a sound it makes comes back after a restart.
-    assert [s["platform"] for s in gen1["media_source"]] == ["hatch_noise", "audio_http", "sendspin"]
+    # Sounds without a card: the original's own from its flash chip, ones the Hatch makes, and streams; a sound of its
+    # own comes back after a restart.
+    assert [s["platform"] for s in gen1["media_source"]] == ["hatch_noise", "hatch_stock_sounds", "audio_http", "sendspin"]
+    # The original's own sounds, from the flash chip on its HSPI bus as the original wired it; only ever read.
+    stock = entity(gen1, "media_source", id="stock_source")
+    assert (stock["clk_pin"], stock["mosi_pin"], stock["miso_pin"], stock["cs_pin"]) == (14, 13, 34, 15)
+    assert "dump_port" not in stock  # a backup's open port is for a build of the moment, not this one
+    # The menu: the first five keep their places (a choice kept from before names the same sound), then the chip's.
     sound = entity(gen1, "select", id="stock_sound")
-    assert sound["options"] == ["None", "White Noise", "Pink Noise", "Brown Noise", "Ocean"]
-    assert "hatch-noise://" in lambdas(sound["set_action"])
-    assert "noise_source" in lambdas(gen1["hatch_plus"]["resume_uri"])
-    # What this Hatch adds: its lights underneath, the health of the bus to its clock, and its battery's own readings.
+    assert sound["options"] == ["None", "White Noise", "Pink Noise", "Brown Noise", "Ocean", "Heartbeat", "Water",
+                                "Dryer", "Wind", "Rain", "Birds", "Crickets", "Brahms Lullaby", "Twinkle Twinkle",
+                                "Rock-a-bye Baby"]
+    action = lambdas(sound["set_action"])
+    # Each chip sound by its place in the original's list (its download names: 001_heartbeat ... 014_rockabye, with
+    # empty places at 008, 012 and 015); the made sounds where the chip has none, or cannot be read.
+    for name, track in (("Heartbeat", 0), ("Water", 1), ("Pink Noise", 2), ("Dryer", 3), ("Ocean", 4), ("Wind", 5),
+                        ("Rain", 6), ("Birds", 8), ("Crickets", 9), ("Brahms Lullaby", 10), ("Twinkle Twinkle", 12),
+                        ("Rock-a-bye Baby", 13)):
+        assert f'{{"{name}", "hatch-stock://{track}",' in action, name
+    for colour in ("white", "pink", "brown", "ocean"):
+        assert f'"hatch-noise://{colour}"' in action
+    assert "can_handle" in action
+    resume = lambdas(gen1["hatch_plus"]["resume_uri"])
+    assert "noise_source" in resume and "stock_source" in resume
+    # What this Hatch adds: its lights underneath, the health of the bus to its clock, its battery's own readings, and
+    # the choice of how its speaker is driven.
     internal = {gen1["esphome"]["name"]} | {e["name"] for domain in ("switch", "binary_sensor") for e in gen1[domain]
                                             if e.get("internal")}
     added = names(gen1) - names(example) - internal
     assert added == {"Status Lights", "Display Bus Errors", "Button Read Disagreements", "Battery Voltage",
-                     "Power Sense Voltage", "Charging", "Power Off"}, added
+                     "Power Sense Voltage", "Charging", "Power Off", "Speaker Drive"}, added
 
 
 def test_the_first_generation_probe_is_the_rest_plus_probe_on_a_16_mb_flash():

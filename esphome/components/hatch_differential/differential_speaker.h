@@ -36,6 +36,9 @@ class DifferentialSpeaker : public Component, public speaker::Speaker {
   void set_mute_state(bool mute_state) override;
 
   void set_output_speaker(speaker::Speaker *output) { this->output_ = output; }
+  /// Differential (the default), or one channel only as the original firmware drives it; from any task.
+  void set_drive(Drive drive) { this->drive_.store(drive); }
+  Drive get_drive() const { return this->drive_.load(); }
 
  protected:
   speaker::Speaker *output_{nullptr};
@@ -45,6 +48,7 @@ class DifferentialSpeaker : public Component, public speaker::Speaker {
   audio::AudioStreamInfo input_info_;
   /// A stop asked for from the main loop, done by the next play() (which runs in the player's task).
   std::atomic<bool> reset_{false};
+  std::atomic<Drive> drive_{Drive::DIFFERENTIAL};
 };
 
 }  // namespace esphome::hatch_differential

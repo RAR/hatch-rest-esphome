@@ -1,5 +1,5 @@
 """hatch_noise: sounds made on the Hatch itself (white, pink and brown noise, and an ocean swell), for a Hatch with no
-card of sounds: the 1st generation Rest+ keeps its own sounds in a flash chip nothing here reads yet. A media source:
+card of sounds (the 1st generation Rest+'s own, in its flash chip, are played by hatch_stock_sounds). A media source:
 
   media_source:
     - platform: hatch_noise

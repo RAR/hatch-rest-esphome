@@ -24,7 +24,7 @@ firmware (3.1.375) ([rest-plus-gen1-protocol.md](rest-plus-gen1-protocol.md)):
 | Amplifier | enabled by the power chip | HT8691 enabled by **GPIO22**, held high |
 | Speaker | I2S 26/25/21 | the same pins, into a **PT8211** (LSB-justified: `i2s_comm_fmt: i2s_lsb`); the amplifier plays the **difference of its two outputs**, so the firmware sends each sound and its negative ([components/hatch_differential](../esphome/components/hatch_differential/differential.h)) |
 | Night light | LEDC 5/18/19/4 | the same |
-| Sounds | the card | none readable yet (see below): the Hatch makes its own, or plays a stream |
+| Sounds | the card | the original's own, on a 16 MB SPI flash chip (MX25L128, JEDEC C2 20 18) on **HSPI: CLK GPIO14, MOSI GPIO13, MISO GPIO34, CS GPIO15**, 10 MHz: a chain of track entries from address 0, each sound 8-bit G.711 µ-law, mono, 8–32 kHz ([components/hatch_stock_sounds](../esphome/components/hatch_stock_sounds/stock_sounds.h)) |
 | Reset hole | – | the ESP32's EN line: a restart, nothing the firmware sees |
 
 The original firmware chooses between parts by a board version it keeps (3 on the unit read here). Version 5
@@ -37,11 +37,16 @@ The same as [the 2nd generation's](rest-plus-2-esphome.md), with these differenc
 
 - **Buttons.** Five: the touch ring (tap: the next favourite; hold: everything off), Volume ±, Brightness ±. There is
   no night-light button and no bottom button.
-- **Sounds.** No card: the **Stock Sound** select offers sounds the Hatch makes itself (White, Pink and Brown Noise,
-  Ocean: [components/hatch_noise](../esphome/components/hatch_noise/noise_math.h)). They play without Home Assistant
-  or the internet, from favourites and schedules too, and come back after a restart. Anything Home Assistant or Music
-  Assistant plays (web streams, Sendspin) plays as on the 2nd generation. A favourite can name a made sound by
-  address: `hatch-noise://white`, `pink`, `brown`, `ocean`.
+- **Sounds.** No card: the **Stock Sound** select offers the original's own sounds from the flash chip (Heartbeat,
+  Water, Pink Noise, Dryer, Ocean, Wind, Rain, Birds, Crickets, Brahms Lullaby, Twinkle Twinkle, Rock-a-bye Baby:
+  names from the original firmware's list of them), and White and Brown Noise, which the chip does not have, made on
+  the Hatch ([components/hatch_noise](../esphome/components/hatch_noise/noise_math.h); Pink Noise and Ocean too if the
+  chip cannot be read). They loop without Home Assistant or the internet, from favourites and schedules too, and come
+  back after a restart. Anything Home Assistant or Music Assistant plays (web streams, Sendspin) plays as on the 2nd
+  generation. A favourite can name one by address: `hatch-stock://N` (the original's track N: 0 Heartbeat ... 13
+  Rock-a-bye Baby), `hatch-noise://white`, `pink`, `brown`, `ocean`. The chip is only ever read.
+- **Speaker Drive.** *Differential* (the default: the sound on one DAC output and its negative on the other, the
+  fullest), or *Left only* / *Right only*, as the original drives it.
 - **Lights underneath.** "Status Lights": *When tipped* (the default, as the original does on the 2nd generation),
   *Always* or *Off*. Wi-Fi is on with Home Assistant connected and blinks with Wi-Fi alone; lock is on with the Child
   Lock; battery is on while charging and blinks at 20 % or less on battery. Mic stays dark.
@@ -54,8 +59,7 @@ The same as [the 2nd generation's](rest-plus-2-esphome.md), with these differenc
 - **Diagnostics.** *Display Bus Errors* and *Button Read Disagreements* count trouble on the bus to the top assembly.
   The bus runs at 100 kHz (the original: 10 kHz); if either counts up, set `i2c_frequency: 10kHz` at the top of the
   config.
-- **Not yet:** the original's own sounds (in the external W25Q128 flash chip, not read yet), and the release image's own page and
-  signed updates (they depend on the card and the power chip).
+- **Not here:** the release image's own page and signed updates (they depend on the card and the power chip).
 
 ## Steps
 

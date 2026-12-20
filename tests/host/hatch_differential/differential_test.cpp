@@ -47,6 +47,18 @@ static void stereo_becomes_its_mean() {
   CHECK((samples(out, 2) == std::vector<int32_t>{600, -600, 0, 0, 32767, -32767, -32768, 32767, 100, -100}));
 }
 
+static void one_channel_only() {
+  // As the original firmware drives it: the sound on one side, silence on the other (the most negative sample too).
+  const auto in = pcm16({600, 600, -32768, -32768, 101, 100});
+  std::vector<uint8_t> out(in.size());
+  to_differential(in.data(), 2, 2, 3, out.data(), Drive::LEFT);
+  CHECK((samples(out, 2) == std::vector<int32_t>{600, 0, -32768, 0, 100, 0}));
+  to_differential(in.data(), 2, 2, 3, out.data(), Drive::RIGHT);
+  CHECK((samples(out, 2) == std::vector<int32_t>{0, 600, 0, -32768, 0, 100}));
+  to_differential(in.data(), 2, 2, 3, out.data(), Drive::DIFFERENTIAL);
+  CHECK((samples(out, 2) == std::vector<int32_t>{600, -600, -32768, 32767, 100, -100}));
+}
+
 static void wider_samples() {
   // 24-bit, packed in 3 bytes: the sign is the 24th bit.
   uint8_t in24[6] = {0x00, 0x00, 0x80, 0xFF, 0xFF, 0x7F};  // most negative, most positive
@@ -145,6 +157,7 @@ static void a_long_stream_is_made_in_pieces() {
 int main() {
   mono_becomes_left_and_its_negative();
   stereo_becomes_its_mean();
+  one_channel_only();
   wider_samples();
   every_frame_arrives_whole_and_in_order();
   nothing_new_until_a_cut_frame_is_finished();

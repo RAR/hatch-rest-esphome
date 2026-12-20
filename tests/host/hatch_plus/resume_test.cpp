@@ -285,5 +285,8 @@ int main() {
   }
   // What counts as a sound that can be started again.
   assert(resumable_uri(ocean) && !resumable_uri("") && !resumable_uri("hatch-library:///") && !resumable_uri("http://a/b.mp3") && !resumable_uri("sendspin://current"));
+  // The sounds on the Hatch itself, made or on a 1st generation's flash chip, are as sure to be there as the card's.
+  assert(resumable_uri("hatch-noise://pink") && resumable_uri("hatch-stock://3") && !resumable_uri("hatch-stock://") &&
+         card_uri("hatch-stock://3") && valid_uri("hatch-stock://11"));
   return 0;
 }

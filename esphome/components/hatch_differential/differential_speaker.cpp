@@ -87,11 +87,14 @@ size_t DifferentialSpeaker::play(const uint8_t *data, size_t length, TickType_t 
     this->output_->set_audio_stream_info(out);
   }
   const uint8_t width = in.samples_to_bytes(1);
-  return this->packer_.play(data, length, in.get_channels(), width, [this, &ticks_to_wait](const uint8_t *d, size_t n) {
-    const size_t taken = this->output_->play(d, n, ticks_to_wait);
-    ticks_to_wait = 0;  // the player's wait is spent once
-    return taken;
-  });
+  return this->packer_.play(
+      data, length, in.get_channels(), width,
+      [this, &ticks_to_wait](const uint8_t *d, size_t n) {
+        const size_t taken = this->output_->play(d, n, ticks_to_wait);
+        ticks_to_wait = 0;  // the player's wait is spent once
+        return taken;
+      },
+      this->drive_.load());
 }
 
 }  // namespace esphome::hatch_differential

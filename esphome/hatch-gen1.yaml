@@ -17,13 +17,15 @@
 #   Top assembly's rail (clock, keys)  -                              GPIO23, held high
 #   Speaker (I2S 26/25/21)             the same pins                  PT8211 DAC: LSB-justified
 #   Night light (LEDC 5/18/19/4)       the same pins                  the same pins
-#   Sounds                             the card                       made on the Hatch (hatch_noise), or streamed
+#   Sounds                             the card                       the original's, from its flash chip on HSPI
+#                                                                     (hatch_stock_sounds), made on the Hatch
+#                                                                     (hatch_noise), or streamed
 #   Battery, external power            power chip                     GPIO39 (battery x 5/3) and GPIO36 (above 2650 mV:
 #                                                                     external power), read as the original does
 #                                                                     (hatch_gen1_power); off at 3.0 V on battery
 #
-# Not here yet: the sounds of the 1st generation's own flash chip, and the release image's own page and signed updates
-# (they need the card and the power chip of the 2nd generation).
+# Not here: the release image's own page and signed updates (they need the card and the power chip of the 2nd
+# generation).
 #
 # A build of one's own, like hatch-plus-example.yaml: a git-ignored secrets.yaml with wifi_ssid, wifi_password,
 # fallback_ap_password and api_encryption_key (Home Assistant's key and the update key). First install over serial
@@ -529,6 +531,9 @@ media_source:
 # schedules, the touch ring).
 - platform: hatch_noise
   id: noise_source
+# The original's own sounds, from the flash chip on the board (only ever read): hatch-stock://N, its track N.
+- platform: hatch_stock_sounds
+  id: stock_source
 - platform: audio_http
   id: http_source
 - platform: sendspin
@@ -542,6 +547,7 @@ media_player:
     speaker: spk
     sources:
     - noise_source
+    - stock_source
     - http_source
     - sendspin_source
     format: NONE
@@ -563,7 +569,10 @@ select:
   - Everything off
   on_value:
   - lambda: id(accelerometer).set_shake_enabled(x != "Off");
-# The sounds this Hatch has of its own. A favourite keeps the choice by its name.
+# The sounds this Hatch has of its own: the original's, from its flash chip (hatch-stock://N, the original's track N:
+# names from the original firmware's list of them), and white and brown noise, which the chip does not have, made on
+# the Hatch. Pink noise and the ocean are made too if the chip cannot be read. The first five keep their places, so a
+# choice kept from before still names the same sound. A favourite keeps the choice by its name.
 - platform: template
   id: stock_sound
   name: Stock Sound
@@ -577,19 +586,66 @@ select:
   - Pink Noise
   - Brown Noise
   - Ocean
+  - Heartbeat
+  - Water
+  - Dryer
+  - Wind
+  - Rain
+  - Birds
+  - Crickets
+  - Brahms Lullaby
+  - Twinkle Twinkle
+  - Rock-a-bye Baby
   set_action:
   - lambda: |-
       if (x == "None") {
         id(player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).perform();
         return;
       }
-      std::string colour;
-      if (x == "White Noise") colour = "white";
-      if (x == "Pink Noise") colour = "pink";
-      if (x == "Brown Noise") colour = "brown";
-      if (x == "Ocean") colour = "ocean";
-      if (colour.empty()) return;
-      id(player).make_call().set_media_url("hatch-noise://" + colour).perform();
+      static const struct { const char *name, *chip, *made; } SOUNDS[] = {
+          {"White Noise", nullptr, "hatch-noise://white"},
+          {"Pink Noise", "hatch-stock://2", "hatch-noise://pink"},
+          {"Brown Noise", nullptr, "hatch-noise://brown"},
+          {"Ocean", "hatch-stock://4", "hatch-noise://ocean"},
+          {"Heartbeat", "hatch-stock://0", nullptr},
+          {"Water", "hatch-stock://1", nullptr},
+          {"Dryer", "hatch-stock://3", nullptr},
+          {"Wind", "hatch-stock://5", nullptr},
+          {"Rain", "hatch-stock://6", nullptr},
+          {"Birds", "hatch-stock://8", nullptr},
+          {"Crickets", "hatch-stock://9", nullptr},
+          {"Brahms Lullaby", "hatch-stock://10", nullptr},
+          {"Twinkle Twinkle", "hatch-stock://12", nullptr},
+          {"Rock-a-bye Baby", "hatch-stock://13", nullptr},
+      };
+      for (const auto &sound : SOUNDS) {
+        if (x != sound.name) continue;
+        const char *uri = sound.chip != nullptr && id(stock_source).can_handle(sound.chip) ? sound.chip : sound.made;
+        if (uri == nullptr) {
+          ESP_LOGW("hatch", "%s is not on this Hatch's sounds chip", sound.name);
+          return;
+        }
+        id(player).make_call().set_media_url(uri).perform();
+        return;
+      }
+# How the speaker is driven: both DAC outputs, one the negative of the other (the default: the fullest), or one only,
+# as the original firmware does (half the swing across the speaker).
+- platform: template
+  id: speaker_drive
+  name: Speaker Drive
+  icon: mdi:speaker
+  entity_category: config
+  optimistic: true
+  restore_value: true
+  initial_option: Differential
+  options:
+  - Differential
+  - Left only
+  - Right only
+  on_value:
+  - lambda: |-
+      using hatch_differential::Drive;
+      id(spk).set_drive(x == "Left only" ? Drive::LEFT : x == "Right only" ? Drive::RIGHT : Drive::DIFFERENTIAL);
 # The four lights underneath (Wi-Fi, battery, lock, mic). As the original firmware does on the 2nd generation, they
 # show only while the Hatch is tipped over: Wi-Fi on with Home Assistant connected, blinking with Wi-Fi alone; lock
 # on with the Child Lock; battery on while charging, blinking at 20% or less on battery. (No microphone is in use.)
@@ -938,7 +994,8 @@ interval:
       // The schedules stored on the Hatch run from here, without Home Assistant (HatchPlus::clock_tick()).
       if (id(hatch_controller).clock_tick()) id(update_display).execute();
       static std::string sent_uri = "?";
-      const std::string &uri = id(noise_source).current_uri();
+      const std::string &made = id(noise_source).current_uri();
+      const std::string &uri = made.empty() ? id(stock_source).current_uri() : made;
       if (uri != sent_uri) {
         sent_uri = uri;
         id(now_playing).publish_state(uri);
@@ -1000,6 +1057,7 @@ external_components:
   - hatch_accelerometer
   - hatch_night_light
   - hatch_gen1_power
+  - hatch_stock_sounds
 # The battery and the power line, as the original reads them (components/hatch_gen1_power/power_math.h).
 hatch_gen1_power:
   id: power
@@ -1081,8 +1139,10 @@ hatch_plus:
   stock_interaction: true
   tap_start_delay: 500ms
   # After a restart that was not a power cut (an update, a crash, the Restart button) the Hatch goes back to the
-  # light and the sound it makes that were on.
-  resume_uri: !lambda 'return id(noise_source).current_uri();'
+  # light and the sound of its own (made, or from the chip) that were on.
+  resume_uri: !lambda |-
+    const std::string &made = id(noise_source).current_uri();
+    return made.empty() ? id(stock_source).current_uri() : made;
   time_id: ha_time
   current_favorite_sensor_id: current_favorite_sensor
   routine_step_sensor_id: routine_step_sensor

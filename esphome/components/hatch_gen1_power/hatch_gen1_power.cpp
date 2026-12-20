@@ -37,8 +37,9 @@ static constexpr uint32_t ULP_ARMED_WORD = 100;
 // The amplifier's enable and the top assembly's rail: off before the sleep, as the original does.
 static constexpr gpio_num_t AMP_ENABLE = GPIO_NUM_22;
 static constexpr gpio_num_t TOP_RAIL = GPIO_NUM_23;
-// Pads isolated for the sleep so nothing leaks through them: the module's 12 and 15 (unused here). The original isolates
-// the bus's 0 and 2 as well; they are left alone, as a hold left on them after a wake would take the clock's bus.
+// Pads isolated for the sleep so nothing leaks through them, as the original does: the module's 12, and 15 (the sounds
+// chip's select: hatch_stock_sounds takes it back after a wake). The original isolates the bus's 0 and 2 as well; they
+// are left alone, as a hold left on them after a wake would take the clock's bus.
 static constexpr gpio_num_t ISOLATED[] = {GPIO_NUM_12, GPIO_NUM_15};
 
 void HatchGen1Power::setup() {

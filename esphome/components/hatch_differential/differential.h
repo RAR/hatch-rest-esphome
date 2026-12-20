@@ -33,17 +33,23 @@ inline void write_sample(uint8_t *p, uint8_t width, int32_t value) {
     p[i] = static_cast<uint8_t>(u >> (8 * i));
 }
 
+/// How the mono sound reaches the DAC's two outputs. DIFFERENTIAL: on the left, and its negative on the right (twice the
+/// sound across the speaker). LEFT or RIGHT: on one only, silence on the other, as the original firmware does.
+enum class Drive : uint8_t { DIFFERENTIAL, LEFT, RIGHT };
+
 /// `frames` frames of `channels` samples in; as many frames of two out: the channels' mean, then its negative (the most
-/// negative sample has no negative of its size: it gives the most positive one).
-inline void to_differential(const uint8_t *in, uint8_t channels, uint8_t width, size_t frames, uint8_t *out) {
+/// negative sample has no negative of its size: it gives the most positive one), or the mean on one side only.
+inline void to_differential(const uint8_t *in, uint8_t channels, uint8_t width, size_t frames, uint8_t *out,
+                            Drive drive = Drive::DIFFERENTIAL) {
   const int32_t most = width >= 4 ? INT32_MAX : static_cast<int32_t>((1u << (8 * width - 1)) - 1);
   for (size_t f = 0; f < frames; f++) {
     int64_t sum = 0;
     for (uint8_t c = 0; c < channels; c++, in += width)
       sum += read_sample(in, width);
     const auto mono = static_cast<int32_t>(sum / channels);
-    write_sample(out, width, mono);
-    write_sample(out + width, width, mono < -most ? most : -mono);
+    write_sample(out, width, drive == Drive::RIGHT ? 0 : mono);
+    write_sample(out + width, width,
+                 drive == Drive::DIFFERENTIAL ? (mono < -most ? most : -mono) : drive == Drive::RIGHT ? mono : 0);
     out += 2 * width;
   }
 }
@@ -63,7 +69,8 @@ class Packer {
   /// of every frame given to the writer whole, and of a frame it took part of (the rest of that one is kept). A part of
   /// an input frame at the end is left for the next call.
   template<typename Write>
-  size_t play(const uint8_t *data, size_t length, uint8_t channels, uint8_t width, Write &&write) {
+  size_t play(const uint8_t *data, size_t length, uint8_t channels, uint8_t width, Write &&write,
+              Drive drive = Drive::DIFFERENTIAL) {
     if (!this->finish_tail(write))
       return 0;
     const size_t in_frame = static_cast<size_t>(channels) * width;
@@ -73,7 +80,7 @@ class Packer {
     size_t used = 0;
     while (length - used >= in_frame) {
       const size_t frames = std::min((length - used) / in_frame, SCRATCH / out_frame);
-      to_differential(data + used, channels, width, frames, this->scratch_);
+      to_differential(data + used, channels, width, frames, this->scratch_, drive);
       const size_t bytes = frames * out_frame;
       const size_t taken = write(static_cast<const uint8_t *>(this->scratch_), bytes);
       const size_t whole = taken / out_frame;
