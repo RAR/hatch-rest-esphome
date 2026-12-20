@@ -15,7 +15,8 @@ firmware (3.1.375) ([rest-plus-gen1-protocol.md](rest-plus-gen1-protocol.md)):
 |---|---|---|
 | Clock | display MCU on UART1 (GPIO27) | **VK16K33** (HT16K33-compatible) at I2C 0x70: digits at RAM bytes 0, 2, 4, 6, colon at byte 8 |
 | Volume +, Brightness +, Brightness − | expander | the VK16K33's key scan, register 0x40 bits 2, 1, 0 |
-| Volume − | expander | **GPIO36**, low when pressed |
+| Volume − | expander | **GPIO36**, pulled to the ground when pressed: read as a voltage, as the line also carries the power (below) |
+| Battery, external power | power chip | **GPIO39**: the battery through a divider (× 5/3). **GPIO36**: above 2.65 V on external power, between about 0.6 and 2.6 V on battery, near 0 with Volume − pressed. The charger (a 4057) tells the ESP32 nothing |
 | Touch ring | GPIO33 from a touch chip | the ESP32's own **touch pad 7 (GPIO27)**: about 1790 at rest, 185–600 touched |
 | Lights underneath | power chip, RGB | four single LEDs on the VK16K33 (RAM byte 0x0A: Wi-Fi, battery, lock, mic) |
 | Motion sensor | DA213 behind the expander | DA213 at 0x27 on the ESP32's I2C: **SDA GPIO0, SCL GPIO2** (the original's port 0) |
@@ -43,12 +44,17 @@ The same as [the 2nd generation's](rest-plus-2-esphome.md), with these differenc
   address: `hatch-noise://white`, `pink`, `brown`, `ocean`.
 - **Lights underneath.** "Status Lights": *When tipped* (the default, as the original does on the 2nd generation),
   *Always* or *Off*. Wi-Fi is on with Home Assistant connected and blinks with Wi-Fi alone; lock is on with the Child
-  Lock. Battery and mic stay dark.
+  Lock; battery is on while charging and blinks at 20 % or less on battery. Mic stays dark.
+- **Battery.** As the original reads it ([components/hatch_gen1_power](../esphome/components/hatch_gen1_power/power_math.h)):
+  *Battery* (%: 3.05 V empty, 4.1 V full, averaged over half a minute), *Battery Voltage*, *External Power Present*,
+  and *Charging* (an estimate: external power and the battery under 100 %; the charger cannot be read). On battery
+  the Hatch turns off at 3.0 V, as the original does, and when both volume buttons are held for 5 s or *Power Off* is
+  pressed. Off, it wakes when Volume − is pressed or the power comes back (the ESP32's coprocessor watches the line);
+  a timer checks every hour that it did not miss the power, and lets it sleep on if not.
 - **Diagnostics.** *Display Bus Errors* and *Button Read Disagreements* count trouble on the bus to the top assembly.
   The bus runs at 100 kHz (the original: 10 kHz); if either counts up, set `i2c_frequency: 10kHz` at the top of the
   config.
-- **Not yet:** the battery and its charging (the power path is not mapped: keep the unit on its adapter), the
-  original's own sounds (in the external W25Q128 flash chip, not read yet), and the release image's own page and
+- **Not yet:** the original's own sounds (in the external W25Q128 flash chip, not read yet), and the release image's own page and
   signed updates (they depend on the card and the power chip).
 
 ## Steps

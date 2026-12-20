@@ -9,7 +9,7 @@
 #   Part                               2nd generation                 1st generation (here)
 #   Clock                              display MCU on UART1 (GPIO27)  VK16K33 at I2C 0x70 (hatch_display, bus: vk16k33)
 #   Volume +, Brightness +/-           expander at 0x58               the VK16K33's key scan (register 0x40)
-#   Volume -                           expander                       GPIO36, low when pressed
+#   Volume -                           expander                       GPIO36 to the ground (read as a voltage: below)
 #   Touch ring                         GPIO33 from a touch chip       the ESP32's own touch pad 7 (GPIO27)
 #   Lights underneath                  power chip (RGB)               four single LEDs on the VK16K33 (RAM byte 0x0A)
 #   Motion sensor (DA213 at 0x27)      behind the expander            ESP32 I2C, SDA GPIO0 / SCL GPIO2
@@ -18,10 +18,12 @@
 #   Speaker (I2S 26/25/21)             the same pins                  PT8211 DAC: LSB-justified
 #   Night light (LEDC 5/18/19/4)       the same pins                  the same pins
 #   Sounds                             the card                       made on the Hatch (hatch_noise), or streamed
+#   Battery, external power            power chip                     GPIO39 (battery x 5/3) and GPIO36 (above 2650 mV:
+#                                                                     external power), read as the original does
+#                                                                     (hatch_gen1_power); off at 3.0 V on battery
 #
-# Not here yet: the battery and its charging (the board's power path is not mapped), the sounds of the 1st
-# generation's own flash chip, and the release image's own page and signed updates (they need the card and the power
-# chip of the 2nd generation). Keep the unit on its adapter.
+# Not here yet: the sounds of the 1st generation's own flash chip, and the release image's own page and signed updates
+# (they need the card and the power chip of the 2nd generation).
 #
 # A build of one's own, like hatch-plus-example.yaml: a git-ignored secrets.yaml with wifi_ssid, wifi_password,
 # fallback_ap_password and api_encryption_key (Home Assistant's key and the update key). First install over serial
@@ -590,7 +592,7 @@ select:
       id(player).make_call().set_media_url("hatch-noise://" + colour).perform();
 # The four lights underneath (Wi-Fi, battery, lock, mic). As the original firmware does on the 2nd generation, they
 # show only while the Hatch is tipped over: Wi-Fi on with Home Assistant connected, blinking with Wi-Fi alone; lock
-# on with the Child Lock. (Nothing reports the battery yet, and there is no microphone in use.)
+# on with the Child Lock; battery on while charging, blinking at 20% or less on battery. (No microphone is in use.)
 - platform: template
   id: status_lights
   name: Status Lights
@@ -741,21 +743,16 @@ binary_sensor:
   - lambda: id(hatch_controller).button_event("brightness_down", true);
   on_release:
   - lambda: id(hatch_controller).button_event("brightness_down", false);
-# Volume - is wired to GPIO36 (pulled up on the board, low when pressed).
-- platform: gpio
-  id: btn_volume_down
-  entity_category: diagnostic
-  icon: mdi:volume-minus
-  name: Volume Down Button
-  pin:
-    number: GPIO36
-    inverted: true
+# Volume - is under hatch_gen1_power (it shares GPIO36 with the external power). Both volume buttons held for 5 s on
+# battery turn the Hatch off (it wakes when Volume - is pressed or the power comes back).
+- platform: template
+  id: both_volume_held
+  internal: true
+  lambda: return id(btn_volume_up).state && id(btn_volume_down).state;
   filters:
-  - delayed_on: 30ms
+  - delayed_on: 5s
   on_press:
-  - lambda: id(hatch_controller).button_event("volume_down", true);
-  on_release:
-  - lambda: id(hatch_controller).button_event("volume_down", false);
+  - lambda: id(power).power_off();
 - platform: esp32_touch
   id: touch
   entity_category: diagnostic
@@ -949,7 +946,8 @@ interval:
 - interval: 500ms
   then:
   - lambda: |-
-      // The lights underneath (see "Status Lights"): bit 0 Wi-Fi, bit 2 lock.
+      // The lights underneath (see "Status Lights"): bit 0 Wi-Fi, bit 1 battery (on while charging, blinking at 20% or
+      // less on battery), bit 2 lock.
       const std::string mode = id(status_lights).current_option().str();
       const bool tipped = id(accelerometer).valid() && !id(accelerometer).is_upright();
       uint8_t bits = 0;
@@ -958,6 +956,10 @@ interval:
         blink = !blink;
         const bool joined = wifi::global_wifi_component != nullptr && wifi::global_wifi_component->is_connected();
         if (id(ha_connected).state || (joined && blink)) bits |= 0x01;
+        if (id(power).battery_known()) {
+          if (id(power).charging()) bits |= 0x02;
+          else if (!id(power).on_external_power() && id(power).battery_percent() <= 20 && blink) bits |= 0x02;
+        }
         if (id(hatch_controller).get_child_lock()) bits |= 0x04;
       }
       id(clock_display).set_indicators(bits);
@@ -978,6 +980,13 @@ button:
   name: Restart
   icon: mdi:restart
   entity_category: config
+# On battery only, as the original's: it wakes when Volume - is pressed or the power comes back.
+- platform: template
+  name: Power Off
+  icon: mdi:power
+  entity_category: config
+  on_press:
+  - lambda: id(power).power_off();
 external_components:
 - source:
     type: local
@@ -990,6 +999,31 @@ external_components:
   - hatch_plus
   - hatch_accelerometer
   - hatch_night_light
+  - hatch_gen1_power
+# The battery and the power line, as the original reads them (components/hatch_gen1_power/power_math.h).
+hatch_gen1_power:
+  id: power
+  battery_level:
+    name: Battery
+  battery_voltage:
+    name: Battery Voltage
+  power_sense_voltage:
+    name: Power Sense Voltage
+  external_power:
+    name: External Power Present
+  charging:
+    name: Charging
+  volume_down:
+    id: btn_volume_down
+    name: Volume Down Button
+    entity_category: diagnostic
+    icon: mdi:volume-minus
+    filters:
+    - delayed_on: 30ms
+    on_press:
+    - lambda: id(hatch_controller).button_event("volume_down", true);
+    on_release:
+    - lambda: id(hatch_controller).button_event("volume_down", false);
 # The DA213 on the main board, on the same bus as the clock.
 hatch_accelerometer:
   id: accelerometer

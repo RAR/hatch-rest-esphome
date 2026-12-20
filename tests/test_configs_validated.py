@@ -90,12 +90,19 @@ def test_the_first_generation_build_drives_the_parts_measured_on_a_unit(gen1):
     # The top assembly's rail and the amplifier's enable, held high from the start.
     held = {_pin(s["pin"]): s["restore_mode"] for s in gen1["switch"] if s["platform"] == "gpio"}
     assert held == {23: "ALWAYS_ON", 22: "ALWAYS_ON"}
-    # The touch ring is the ESP32's touch pad 7; Volume - is GPIO36, low when pressed; the other three are key bits.
+    # The touch ring is the ESP32's touch pad 7; Volume - is read with the power on GPIO36 (hatch_gen1_power: on battery
+    # the line rests between the button's level and the power's, where a digital input cannot tell); the other three
+    # are key bits.
     touch = entity(gen1, "binary_sensor", id="touch")
     # (pin: GPIO27 in the config; ESPHome gives it as the pad's number.)
     assert touch["platform"] == "esp32_touch" and touch["pin"] == 7 and touch["threshold"] == 1200
-    down = entity(gen1, "binary_sensor", id="btn_volume_down")
-    assert _pin(down["pin"]) == 36 and down["pin"]["inverted"] is True
+    power = gen1["hatch_gen1_power"]
+    assert power["volume_down"]["id"] == "btn_volume_down"
+    assert all(b.get("id") != "btn_volume_down" and b["platform"] != "gpio" for b in gen1["binary_sensor"])
+    # The battery as the original reads it: off at 3.0 V on battery, a wake every hour while off.
+    assert power["critical_voltage"] == 3.0 and power["wake_interval"] == "1h"
+    assert [power[k]["name"] for k in ("battery_level", "external_power", "charging")] == [
+        "Battery", "External Power Present", "Charging"]
     for name, bit in (("btn_volume_up", 2), ("btn_brightness_up", 1), ("btn_brightness_down", 0)):
         assert f"id(clock_display).key({bit})" in lambdas(entity(gen1, "binary_sensor", id=name)["lambda"])
     # The speaker: the same I2S pins, the PT8211's LSB-justified format, both channels; the amplifier plays their
@@ -123,10 +130,12 @@ def test_the_first_generation_build_is_the_same_hatch_as_the_example(gen1, examp
     assert sound["options"] == ["None", "White Noise", "Pink Noise", "Brown Noise", "Ocean"]
     assert "hatch-noise://" in lambdas(sound["set_action"])
     assert "noise_source" in lambdas(gen1["hatch_plus"]["resume_uri"])
-    # What this Hatch adds: its lights underneath, and the health of the bus to its clock.
-    internal = {gen1["esphome"]["name"]} | {e["name"] for e in gen1["switch"] if e.get("internal")}
+    # What this Hatch adds: its lights underneath, the health of the bus to its clock, and its battery's own readings.
+    internal = {gen1["esphome"]["name"]} | {e["name"] for domain in ("switch", "binary_sensor") for e in gen1[domain]
+                                            if e.get("internal")}
     added = names(gen1) - names(example) - internal
-    assert added == {"Status Lights", "Display Bus Errors", "Button Read Disagreements"}, added
+    assert added == {"Status Lights", "Display Bus Errors", "Button Read Disagreements", "Battery Voltage",
+                     "Power Sense Voltage", "Charging", "Power Off"}, added
 
 
 def test_the_first_generation_probe_is_the_rest_plus_probe_on_a_16_mb_flash():

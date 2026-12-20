@@ -36,6 +36,7 @@ or [over serial](../docs/serial-flashing.md).
 | `components/hatch_display/` | clock display: over UART1, or a VK16K33 on I2C (`bus: vk16k33`, 1st generation Rest+) |
 | `components/hatch_status_led/` | Wi-Fi / lock status LEDs |
 | `components/sd_cache/` | [SD card cache](#sd-card-cache) |
+| `components/hatch_gen1_power/` | the 1st generation Rest+'s battery and power line, read as its original firmware does (`power_math.h`): percent, voltage, external power, Volume −, and turning off at a critical battery, woken by the ESP32's coprocessor |
 | `components/hatch_differential/` | speaker stage for the 1st generation Rest+, whose amplifier plays left minus right: mono on the left, its negative on the right |
 | `components/speaker_source/` | ESPHome 2026.9.1's speaker media player, patched for [repeat](#repeat) |
 | `secrets.yaml.example` | copy to `secrets.yaml` |
