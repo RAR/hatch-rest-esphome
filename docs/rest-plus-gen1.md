@@ -118,8 +118,14 @@ Leave the download-mode leads off IO0 and IO2 once it is flashed. They are the c
 
 Checked on a unit on 2026-12-20. The original's bootloader (ESP-IDF v3.3-beta1) boots this firmware, on ESP-IDF 5.5 and
 on 6.1, from the original's own update slots (`ota_0` and `ota_1`, 3 MB each) with its partition table and settings
-store left in place. The firmware then updates itself over the air between those two slots. That is what an install
-without opening the Hatch would leave.
+store left in place. The firmware then updates itself over the air between those two slots. So a unit whose firmware
+was swapped without changing the layout (bootloader and table untouched) runs the same as one flashed whole.
+
+This does not mean the swap can be done without opening the Hatch. There is no wireless install: the original firmware
+only starts an over-the-air update on a message from Hatch's cloud, and that is the one update path that takes an
+arbitrary URL; the others have hatchbaby.com addresses built in. @mririgoyen worked this out from the stock firmware
+([issue #1](https://github.com/redi2001/hatch-rest-esphome/issues/1#issuecomment-7902874320)). The first flash is over
+serial, which means opening the unit.
 
 That bootloader has no rollback: ESPHome says "Bootloader too old for OTA rollback". An update that does not start
 then needs the unit opened. To get rollback back while keeping the original's table, write only this build's
