@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        esphome: ['2026.10.0', latest]
+        esphome: ['2026.12.2', latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

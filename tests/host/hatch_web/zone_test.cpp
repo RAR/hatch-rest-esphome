@@ -36,6 +36,12 @@ Zone page_zone(const char *label, int32_t std_s, int32_t dst_s = 0, std::initial
   return z;
 }
 const Zone PAGE_CENTRAL = page_zone("Central (Chicago)", 21600, 18000, {3, 2, 0, 7200}, {11, 1, 0, 7200});
+// Field by field: a copy need not carry the record's padding (3 bytes after `set`), so a memcmp of two equal ones can
+// differ (it did with clang).
+bool same_zone(const Zone &a, const Zone &b) {
+  return std::memcmp(a.label, b.label, sizeof(a.label)) == 0 && a.std_s == b.std_s && a.dst_s == b.dst_s &&
+         std::equal(a.start, a.start + 4, b.start) && std::equal(a.end, a.end + 4, b.end) && a.set == b.set;
+}
 const Zone PAGE_BERLIN = page_zone("Central Europe (Paris, Berlin)", -3600, -7200, {3, 5, 0, 7200}, {10, 5, 0, 10800});
 const Zone PAGE_SYDNEY = page_zone("Sydney, Melbourne", -36000, -39600, {10, 1, 0, 7200}, {4, 1, 0, 10800});
 const Zone PAGE_INDIA = page_zone("India", -19800);
@@ -343,7 +349,7 @@ void the_hatches_out_there() {
     assert(as_before(later) && later.source() == zones::Source::CHOSEN);
     later.home_assistant_reports(reported("Europe/Berlin"));  // even another one
     assert(as_before(later) && later.moved == 0);
-    assert(std::memcmp(&flash.chosen, &PAGE_CENTRAL, sizeof(Zone)) == 0);  // and its record is as it was
+    assert(same_zone(flash.chosen, PAGE_CENTRAL));  // and its record is as it was
   }
   { // A Hatch set up through Home Assistant alone, somewhere else: until now on US Central with no way out. It takes
     // Home Assistant's timezone at the first report, once, and the schedules are told that the clock moved.
@@ -363,7 +369,7 @@ struct Night {
   MinuteMark mark{};
   Night(const zones::Tz &built, time_t start) : unit(flash, built, start) {
     h.scheduler.set_minute_mark_store(&mark);
-    h.offset_at = [this](uint64_t wall) {
+    h.offset_at = [](uint64_t wall) {
       const Local l = local_now(static_cast<time_t>(wall / 1000u));
       return utc_offset_code(wall, l.hour * 60 + l.minute);
     };

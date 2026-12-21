@@ -75,13 +75,24 @@ def test_the_timezone_from_every_source_and_on_the_nights_the_clocks_change(tmp_
     (inc / "core").mkdir()
     for name in ("posix_tz.h", "posix_tz.cpp"):
         shutil.copy(time_dir / name, inc / "components/time" / name)
+    # From 2026.12 the UTC arithmetic it uses is ESPHome's core/time_utc.h, defined in core/time.cpp among the rest of
+    # the core's time: that file's `internal` part alone is compiled with it.
+    sources = [inc / "components/time/posix_tz.cpp"]
+    core = time_dir.parent.parent / "core"
+    if "esphome/core/time_utc.h" in (time_dir / "posix_tz.h").read_text():
+        shutil.copy(core / "time_utc.h", inc / "core/time_utc.h")
+        whole = (core / "time.cpp").read_text()
+        start, end = whole.index("namespace internal {"), whole.index("}  // namespace internal")
+        sources.append(inc / "core/time_utc.cpp")
+        sources[-1].write_text('#include "esphome/core/time_utc.h"\n#include <algorithm>\n#include <cstdint>\n'
+                               "#include <ctime>\nnamespace esphome {\n" + whole[start:end] + "}  // namespace internal\n}\n")
     (inc / "core/defines.h").write_text("#pragma once\n#define USE_HOST\n#define USE_TIME_TIMEZONE\n")
     (tmp_path / "inc/reported_zones.h").write_text(reported_header() + page_zones_header(tmp_path))
     exe = tmp_path / "zone_test"
     subprocess.run([shutil.which("c++"), "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
                     "-Wno-unused-function", "-DHATCH_SCHEDULER_HARNESS_ONLY", "-I", str(tmp_path / "inc"), "-I", str(ROOT), "-I", str(WEB), "-I", str(PLUS),
                     "-I", str(ROOT / "tests/host/hatch_web"), "-I", str(ROOT / "tests/host/hatch_plus"), "-isystem", str(json[0].parent),
-                    str(ROOT / "tests/host/hatch_web/zone_test.cpp"), str(inc / "components/time/posix_tz.cpp"),
+                    str(ROOT / "tests/host/hatch_web/zone_test.cpp"), *map(str, sources),
                     str(PLUS / "scheduler.cpp"), str(PLUS / "scheduler_run.cpp"), "-o", str(exe)], check=True)
     out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout
     assert "zones: ok" in out

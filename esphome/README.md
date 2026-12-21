@@ -45,7 +45,7 @@ or [over serial](../docs/serial-flashing.md).
 ## Build
 
 ```sh
-python3 -m venv ../.venv-esphome && ../.venv-esphome/bin/pip install esphome==2026.10.0
+python3 -m venv ../.venv-esphome && ../.venv-esphome/bin/pip install esphome==2026.12.2
 ../.venv-esphome/bin/pip install 'bitstring>=4,<5'
 cp secrets.yaml.example secrets.yaml && $EDITOR secrets.yaml
 ../.venv-esphome/bin/esphome compile hatch-riot-probe.yaml

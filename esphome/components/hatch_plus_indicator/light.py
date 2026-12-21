@@ -113,5 +113,7 @@ async def to_code(config):
     await light.register_light(var, light_config)
     state = await cg.get_variable(config[CONF_ID])
     effect = cg.new_Pvariable(config[CONF_AUTOMATIC_ID], var)
+    # From 2026.12 a light's effects are compiled in only where a light has some in its YAML: this one adds its own.
+    cg.add_define("USE_LIGHT_EFFECTS")
     cg.add(var.attach_automatic(state, effect))
     cg.add(var.set_start_automatic(automatic))

@@ -64,7 +64,7 @@ inline std::string local_date_text(uint32_t date) {
   const uint32_t lengths[12] = {31, leap_year(year) ? 29u : 28u, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   uint32_t month = 0;
   while (day > lengths[month]) day -= lengths[month++];
-  char out[16];
+  char out[32];  // "YYYY-MM-DD" needs 11; room for what the compiler cannot rule out for each field
   snprintf(out, sizeof(out), "%04u-%02u-%02u", static_cast<unsigned>(year), static_cast<unsigned>(month + 1), static_cast<unsigned>(day));
   return out;
 }

@@ -6,7 +6,7 @@ Guide to `esphome/hatch-plus-example.yaml`, the config the release image is buil
   ([rest-plus-power.md](rest-plus-power.md)).
 - Put `wifi_ssid`, `wifi_password` and a unique `encryption_key` in your own ignored `esphome/secrets.yaml`. Never
   publish rendered configuration, flash backups or device certificates.
-- Builds and schema tests need ESPHome 2026.10.0 (`requirements-esphome.txt`); CI uses the same.
+- Builds and schema tests need ESPHome 2026.12.2 (`requirements-esphome.txt`); CI uses the same.
 
 ## Display
 

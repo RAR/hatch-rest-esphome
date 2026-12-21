@@ -108,6 +108,24 @@ The build keeps ESPHome's 16 MB layout with two firmware slots, so a new firmwar
 the one before it. Do not restart the unit (or press the reset hole) in its first minute after an update: a restart
 then counts as a failed start and the update is rolled back.
 
+This firmware builds on ESP-IDF 6.1.1, ESPHome 2026.12's default. The 2nd generation's builds stay on 5.5.6
+(`hatch_plus_power` needs IDF 5's ADC calibration).
+
+Leave the download-mode leads off IO0 and IO2 once it is flashed. They are the clock's and accelerometer's I²C bus
+(SDA GPIO0, SCL GPIO2), and while they are attached both parts drop off it.
+
+#### On the original's bootloader and partition table
+
+Checked on a unit on 2026-12-20. The original's bootloader (ESP-IDF v3.3-beta1) boots this firmware, on ESP-IDF 5.5 and
+on 6.1, from the original's own update slots (`ota_0` and `ota_1`, 3 MB each) with its partition table and settings
+store left in place. The firmware then updates itself over the air between those two slots. That is what an install
+without opening the Hatch would leave.
+
+That bootloader has no rollback: ESPHome says "Bootloader too old for OTA rollback". An update that does not start
+then needs the unit opened. To get rollback back while keeping the original's table, write only this build's
+bootloader over serial (`.esphome/build/hatch-gen1/build/bootloader/bootloader.bin` at 0x1000). It reads the
+original's table, and that table's checksum holds.
+
 [`hatch-gen1-bringup.yaml`](../esphome/hatch-gen1-bringup.yaml) is the bring-up firmware the parts were found with
 (every segment lit, the RAM walk test, raw key and touch readings); it is the one to go back to for checking a part.
 

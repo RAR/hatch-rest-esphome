@@ -1,6 +1,10 @@
 #pragma once
 #include "adc_calibration.h"
 #ifdef USE_ESP32
+#include <esp_idf_version.h>
+#if ESP_IDF_VERSION_MAJOR >= 6
+#error "hatch_plus_power uses ESP-IDF 5's legacy ADC calibration, removed in ESP-IDF 6: build with esp32: framework: version: 5.5.6"
+#endif
 #include "driver/adc.h"
 #include "esp_adc_cal.h"
 namespace esphome::hatch_plus_power {

@@ -9,6 +9,7 @@
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
 #include <esp_adc/adc_cali_scheme.h>
+#include <esp_idf_version.h>
 #include <esp_sleep.h>
 
 #include "ulp_adc.h"
@@ -42,8 +43,23 @@ static constexpr gpio_num_t TOP_RAIL = GPIO_NUM_23;
 // are left alone, as a hold left on them after a wake would take the clock's bus.
 static constexpr gpio_num_t ISOLATED[] = {GPIO_NUM_12, GPIO_NUM_15};
 
+// What started this run. ESP-IDF 6 reports every source that fired as BIT(cause); the sleep arms only the coprocessor
+// and the timer, so those two are what matter (the coprocessor first, as it is the reason to stay up).
+static int wake_cause() {
+#if ESP_IDF_VERSION_MAJOR >= 6
+  const uint32_t causes = esp_sleep_get_wakeup_causes();
+  if (causes & BIT(ESP_SLEEP_WAKEUP_ULP))
+    return ESP_SLEEP_WAKEUP_ULP;
+  if (causes & BIT(ESP_SLEEP_WAKEUP_TIMER))
+    return ESP_SLEEP_WAKEUP_TIMER;
+  return causes != 0 ? __builtin_ctz(causes) : static_cast<int>(ESP_SLEEP_WAKEUP_UNDEFINED);
+#else
+  return static_cast<int>(esp_sleep_get_wakeup_cause());
+#endif
+}
+
 void HatchGen1Power::setup() {
-  this->wake_cause_ = static_cast<int>(esp_sleep_get_wakeup_cause());
+  this->wake_cause_ = wake_cause();
   if (this->wake_cause_ == ESP_SLEEP_WAKEUP_ULP || this->wake_cause_ == ESP_SLEEP_WAKEUP_TIMER)
     this->wake_note_ = RTC_SLOW_MEM[ULP_ARMED_WORD] & 0xFFFF;  // whether the sleep saw the line at the battery level
   // After a timer wake the coprocessor is still being started every 20 ms, and would take the ADC from under us.

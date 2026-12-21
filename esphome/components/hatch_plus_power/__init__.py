@@ -112,6 +112,26 @@ CONFIG_SCHEMA = cv.All(cv.Schema({
 }).extend(cv.polling_component_schema("30s")), validate_control)
 
 
+def validate_idf(config):
+    """The battery is read through ESP-IDF 5's legacy ADC calibration (esp_adc_cal, adc_idf_adapter.h), which
+    reproduces the stock firmware's voltages and which ESP-IDF 6 removed. Until a port is checked on a 2nd
+    generation Hatch, its builds stay on ESP-IDF 5."""
+    try:
+        from esphome.components.esp32 import idf_version
+        version = idf_version()
+    except (ImportError, KeyError):  # ESPHome before idf_version() (ESP-IDF 5 only), or not an ESP32 build
+        return config
+    if version >= cv.Version(6, 0, 0):
+        raise cv.Invalid(
+            f"hatch_plus_power needs ESP-IDF 5 (its battery reading uses the legacy ADC calibration that ESP-IDF 6 "
+            f"removed), got {version}. Set esp32: framework: version: 5.5.6, as hatch-plus-example.yaml does."
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = validate_idf
+
+
 async def to_code(config):
     include_builtin_idf_component("driver")
     include_builtin_idf_component("esp_adc")

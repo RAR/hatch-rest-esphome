@@ -1,4 +1,4 @@
 # Rest+ development firmware and native schema/host tests.
-esphome==2026.10.0
+esphome==2026.12.2
 pytest>=8,<10
 pytest-xdist>=3,<4

@@ -29,6 +29,9 @@ esp32:
   flash_size: 16MB
   framework:
     type: esp-idf
+    # ESP-IDF 5 (ESPHome 2026.12 defaults to 6), like the Rest+ builds: ESP-IDF 6 is not yet checked on 2nd
+    # generation hardware.
+    version: 5.5.6
     advanced:
       # Auto-revert to the previous image if a new OTA boots but can't be reached
       # (bad Wi-Fi, crash loop). Needs safe_mode + ota, both configured below.
