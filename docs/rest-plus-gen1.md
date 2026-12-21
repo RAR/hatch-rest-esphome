@@ -121,11 +121,14 @@ on 6.1, from the original's own update slots (`ota_0` and `ota_1`, 3 MB each) wi
 store left in place. The firmware then updates itself over the air between those two slots. So a unit whose firmware
 was swapped without changing the layout (bootloader and table untouched) runs the same as one flashed whole.
 
-This does not mean the swap can be done without opening the Hatch. There is no wireless install: the original firmware
-only starts an over-the-air update on a message from Hatch's cloud, and that is the one update path that takes an
-arbitrary URL; the others have hatchbaby.com addresses built in. @mririgoyen worked this out from the stock firmware
-([issue #1](https://github.com/redi2001/hatch-rest-esphome/issues/1#issuecomment-7902874320)). The first flash is over
-serial, which means opening the unit.
+This does not mean the swap can be done without opening the Hatch. There is no wireless install for custom firmware.
+The only over-the-air update path that accepts an arbitrary URL is driven by an AWS IoT message from Hatch's cloud,
+and that message can't be forged — the connection is certificate-pinned. The firmware's other update triggers,
+including ones reachable over Bluetooth, fetch from hatchbaby.com addresses built into the firmware and verified by a
+pinned certificate, so they can't be pointed at your own image. @mririgoyen first reported this from the stock
+firmware ([issue #1](https://github.com/redi2001/hatch-rest-esphome/issues/1#issuecomment-7902874320)); a static
+review of 3.1.375 here confirmed the conclusion and corrected the mechanism. The first flash is over serial, which
+means opening the unit.
 
 That bootloader has no rollback: ESPHome says "Bootloader too old for OTA rollback". An update that does not start
 then needs the unit opened. To get rollback back while keeping the original's table, write only this build's
